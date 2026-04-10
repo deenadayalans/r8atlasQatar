@@ -1,0 +1,18 @@
+{
+  "story": "Middle East — Key Sites",
+  "description": "Major airports, bases, hospitals and ports across the region",
+  "locations": [
+    { "id": "me_01", "name": "Ben Gurion Airport",            "lat": 32.005, "lng": 34.886, "type": "airport",    "description": "Israel main international airport" },
+    { "id": "me_02", "name": "Queen Alia International",      "lat": 31.722, "lng": 35.993, "type": "airport",    "description": "Jordan main airport, Amman" },
+    { "id": "me_03", "name": "Cairo International Airport",   "lat": 30.121, "lng": 31.405, "type": "airport",    "description": "Egypt main hub" },
+    { "id": "me_04", "name": "Beirut Rafic Hariri Airport",   "lat": 33.820, "lng": 35.488, "type": "airport",    "description": "Lebanon main airport" },
+    { "id": "me_05", "name": "Muwaffaq Salti Air Base",       "lat": 31.827, "lng": 36.787, "type": "base",       "description": "Royal Jordanian Air Force base" },
+    { "id": "me_06", "name": "Nevatim Air Base",              "lat": 31.208, "lng": 35.012, "type": "base",       "description": "Israeli Air Force F-35 base" },
+    { "id": "me_07", "name": "Sde Dov Air Base",              "lat": 32.098, "lng": 34.781, "type": "base",       "description": "North Tel Aviv military airfield" },
+    { "id": "me_08", "name": "Port of Haifa",                 "lat": 32.820, "lng": 35.003, "type": "port",       "description": "Israel main naval and commercial port" },
+    { "id": "me_09", "name": "Port of Beirut",                "lat": 33.900, "lng": 35.518, "type": "port",       "description": "Lebanon main port" },
+    { "id": "me_10", "name": "Shifa Hospital",                "lat": 31.521, "lng": 34.447, "type": "hospital",   "description": "Gaza main hospital complex", "color": "#ffffff" },
+    { "id": "me_11", "name": "Nasser Medical Complex",        "lat": 31.345, "lng": 34.292, "type": "hospital",   "description": "Khan Younis, Gaza", "color": "#ffffff" },
+    { "id": "me_12", "name": "Kerem Shalom Crossing",         "lat": 31.215, "lng": 34.266, "type": "checkpoint", "description": "Main goods crossing into Gaza" }
+  ]
+}

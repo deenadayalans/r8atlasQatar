@@ -1,0 +1,1024 @@
+// ===== COUNTRY HIGHLIGHT MODULE =====
+// • Base-map switcher: Satellite / Dark / Light
+// • Click-to-fill: click any country to colour it
+// • Story Presets: one-click multi-country highlight sets (defined in config.js)
+//
+// Public API:
+//   window.countryHighlight.initialize(map)
+//   window.countryHighlight.setActive(bool)
+//   window.countryHighlight.clearAll()
+//   window.countryHighlight.switchBasemap(type)   — 'satellite'|'dark'|'light'
+//   window.countryHighlight.applyPreset(preset)   — preset object from config
+
+(function () {
+  'use strict';
+
+  // GeoJSON resolution tiers — both from the same Natural Earth GitHub repo so
+  // polygon edges align with the land-borders / coastline overlays.
+  //
+  // Loading strategy (progressive):
+  //   Phase 1 — 50m (3 MB, fast): hit layer + labels become interactive immediately.
+  //   Phase 2 — 10m (13 MB, background): fills upgrade to accurate geometry.
+  //   The 10m data is kept in a module-level variable so subsequent map
+  //   initialisations within the same browser session are instant.
+  const CACHE_KEY_50M = 'touch_countries_50m_v2';
+  const URL_10M = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_0_countries.geojson';
+  const URL_50M = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_0_countries.geojson';
+
+  // Module-level in-memory cache for the 10m dataset (survives re-init in same session)
+  let _countries10mCache = null;
+
+  // ── Mapbox token ── set in config.js: countryHighlights.mapboxToken
+  // Get a free token at https://account.mapbox.com/
+  // Free tier = 50,000 map loads/month
+  function _mapboxUrl(styleId) {
+    const tok = window.TOUCH_CONFIG && window.TOUCH_CONFIG.countryHighlights &&
+                window.TOUCH_CONFIG.countryHighlights.mapboxToken;
+    if (!tok) return null;
+    return 'https://api.mapbox.com/styles/v1/mapbox/' + styleId +
+           '/tiles/256/{z}/{x}/{y}@2x?access_token=' + tok;
+  }
+
+  // Shared tile options — keepBuffer pre-loads surrounding tiles to reduce
+  // visible loading squares when panning/zooming.
+  const _TILE_OPTS = {
+    keepBuffer:        6,     // pre-load tiles 6 tile-widths outside viewport
+    updateWhenZooming: false, // no tile swap mid-zoom-animation (much smoother)
+    updateWhenIdle:    false, // load while panning, not just on idle
+  };
+
+  // Base-map definitions — URLs route through the local tile proxy for broadcast
+  // (instant load from disk; proxy fetches & caches on first miss).
+  const BASE_MAPS = {
+    satellite: {
+      label: 'SAT',
+      url  : '/tiles/sat/{z}/{x}/{y}',
+      opts : { ..._TILE_OPTS, maxZoom: 18, attribution: false }
+    },
+    dark: {
+      label: 'DARK',
+      url  : '/tiles/dark/{z}/{x}/{y}',
+      opts : { ..._TILE_OPTS, maxZoom: 19, attribution: false }
+    },
+    light: {
+      label: 'LIGHT',
+      url  : '/tiles/light/{z}/{x}/{y}',
+      opts : { ..._TILE_OPTS, maxZoom: 19, attribution: false }
+    },
+    // Mapbox GL vector tiles — sharper quality but require internet + token.
+    // Shown in the panel only when a valid Mapbox token is available.
+    // Falls back to cached dark/light/satellite if token is missing or offline.
+    mb_dark: {
+      label: 'MB DARK',
+      url  : null,  // resolved at runtime via Mapbox GL JS
+      opts : { ..._TILE_OPTS, maxZoom: 22, attribution: false, tileSize: 256 }
+    },
+    mb_light: {
+      label: 'MB LIGHT',
+      url  : null,
+      opts : { ..._TILE_OPTS, maxZoom: 22, attribution: false, tileSize: 256 }
+    },
+    mb_satellite: {
+      label: 'MB SAT',
+      url  : null,
+      opts : { ..._TILE_OPTS, maxZoom: 22, attribution: false, tileSize: 256 }
+    }
+  };
+
+  const MB_STYLE_MAP = {
+    mb_dark      : 'dark-v11',
+    mb_light     : 'light-v11',
+    mb_satellite : 'satellite-streets-v12'
+  };
+
+  // Broadcast-friendly 15-colour palette
+  const PALETTE = [
+    '#e53935','#e91e63','#8e24aa','#3949ab',
+    '#1e88e5','#00acc1','#00897b','#43a047',
+    '#c0ca33','#fb8c00','#f4511e','#6d4c41',
+    '#546e7a','#fafafa','#1a1a1a'
+  ];
+
+  class CountryHighlight {
+    constructor() {
+      this.map           = null;
+      this._geojsonData  = null;
+      this._geoLayer     = null;
+      this._highlighted  = {};      // iso → { color, name, feature, layer }
+      this._featureByIso = {};      // iso3 → feature  (built after GeoJSON loads)
+      this._active       = false;
+      this._activeColor  = '#e53935';
+      this._currentBase  = 'dark';
+      this._lineColor   = '#ffffff'; // adapts with basemap in switchBasemap()
+      this._panel        = null;
+      this._btn          = null;
+      this._opacity      = 0.55;
+      window.countryHighlight = this;
+    }
+
+    // ── Public API ────────────────────────────────────────────────────────────
+
+    initialize(map) {
+      this.map = map;
+      this._buildPanel();
+
+      // Create fill/hit panes immediately so _addHighlight() never throws
+      // even if GeoJSON loading fails later.
+      this._ensurePanes();
+
+      // Fetch Mapbox token — if present, reveal MB basemap buttons
+      fetch('/api/mapbox-token')
+        .then(r => r.json())
+        .then(({ token }) => {
+          if (!token) return;
+          if (window.TOUCH_CONFIG && window.TOUCH_CONFIG.countryHighlights) {
+            window.TOUCH_CONFIG.countryHighlights.mapboxToken = token;
+          }
+          const mbRow = this._panel.querySelector('#ch-base-row-mb');
+          if (mbRow) mbRow.style.display = 'flex';
+        })
+        .catch(() => {});
+
+      this._loadGeoJSON()
+        .then(() => {
+          this._buildHitLayer();
+          this._populateStories();
+        })
+        .catch(err => {
+          console.warn('[country-highlight] GeoJSON load failed:', err && err.message);
+          // Show preset buttons even without data — they just won’t find features
+          this._populateStories();
+        });
+    }
+
+    setActive(bool) {
+      this._active = bool;
+      const c = this.map && this.map.getContainer();
+      if (c) c.style.cursor = bool ? 'crosshair' : '';
+      if (this._btn) this._btn.classList.toggle('ch-btn--active', bool);
+      const hint = this._panel && this._panel.querySelector('#ch-hint');
+      if (hint) hint.style.display = bool ? 'block' : 'none';
+    }
+
+    clearAll() {
+      // Remove all filled highlight layers
+      Object.keys(this._highlighted).forEach(iso => this._removeHighlight(iso));
+      // Also reset any transient hover styles on the hit layer so no "ghost" tints remain
+      if (this._geoLayer && this._geoLayer.eachLayer) {
+        try {
+          this._geoLayer.eachLayer(layer => {
+            try { this._geoLayer.resetStyle(layer); } catch (_) {}
+          });
+        } catch (_) {}
+      }
+      this._refreshList();
+    }
+
+    switchBasemap(type) {
+      const mc = window.mapCore || (window.app && window.app.mapCore);
+      if (!BASE_MAPS[type] || !mc) return;
+      const doSwitch = () => {
+      // Skip if already on this basemap (prevents redundant tile swaps on boot)
+      if (this._currentBase === type && mc.tileLayer) return;
+
+      const isMapboxGL = type.startsWith('mb_') && window.L && window.L.MapboxGL;
+      const isLight    = type === 'light' || type === 'mb_light';
+      const isSat      = type === 'satellite' || type === 'mb_satellite';
+      const lineColor  = isLight ? '#334455' : '#ffffff';
+
+      // Remove existing basemap layer
+      const layerToRemove = mc._glLayer || mc.tileLayer;
+      if (layerToRemove) {
+        try { mc.map.removeLayer(layerToRemove); } catch (_) {}
+      }
+      mc.tileLayer = null;
+      mc._glLayer  = null;
+
+      if (isMapboxGL) {
+        const token = window.TOUCH_CONFIG &&
+                      window.TOUCH_CONFIG.countryHighlights &&
+                      window.TOUCH_CONFIG.countryHighlights.mapboxToken;
+        if (!token) {
+          console.warn('[country-highlight] Mapbox token missing — falling back to cached dark basemap');
+          return this.switchBasemap('dark');
+        }
+        const styleUrl = 'mapbox://styles/mapbox/' + MB_STYLE_MAP[type];
+        mc._glLayer = L.mapboxGL({
+          style      : styleUrl,
+          accessToken: token,
+          attribution: false,
+          pane       : 'tilePane',
+          projection : 'mercator',
+        }).addTo(mc.map);
+        mc._glLayer.getMapboxMap().on('load', () => {
+          try { mc._glLayer.getMapboxMap().setProjection('mercator'); } catch (_) {}
+          mc._glLayer.getMapboxMap().resize();
+        });
+        mc.tileLayer = mc._glLayer;
+      } else {
+        // Raster tile layer — served from local disk cache (broadcast-safe, offline)
+        const bm = BASE_MAPS[type];
+        mc.tileLayer = L.tileLayer(bm.url, bm.opts).addTo(mc.map);
+        mc.tileLayer.bringToBack();
+      }
+
+      this._currentBase = type;
+      this._lineColor   = lineColor;
+
+      // Update button active states
+      this._panel.querySelectorAll('.ch-base-btn').forEach(b => {
+        b.classList.toggle('ch-base-btn--active', b.dataset.base === type);
+      });
+
+      // Re-apply stroke colour to all currently-highlighted fill layers
+      Object.values(this._highlighted).forEach(h => {
+        if (h.layer) h.layer.setStyle({ stroke: true, color: lineColor, weight: 1, opacity: 0.75 });
+      });
+
+      // Land borders overlay — hide on light (tiles already have them baked in)
+      if (mc.landBordersLayer) {
+        if (isLight) {
+          mc.map.removeLayer(mc.landBordersLayer);
+          const cb = this._panel && this._panel.querySelector('#ch-borders-toggle');
+          if (cb) cb.checked = false;
+        } else if (mc._landBordersVisible) {
+          mc.landBordersLayer.addTo(mc.map);
+          mc.landBordersLayer.setStyle({
+            color: lineColor, weight: isSat ? 1.5 : 1.2, opacity: isSat ? 0.55 : 0.7
+          });
+        }
+      }
+
+      // Coastline overlay — sync colour to basemap
+      if (mc.coastlineLayer && mc._coastlineVisible) {
+        mc.coastlineLayer.setStyle({
+          color: lineColor, weight: isLight ? 1 : 1.5, opacity: isLight ? 0.4 : 0.65
+        });
+      }
+
+      // Mapbox GL tiles include their own labels/borders — hide our GeoJSON
+      // label overlay to avoid double-labeling on GL basemaps
+      const labelPane = mc.map && mc.map.getPane('countryFills');
+      // (fills stay visible — they're our GeoJSON highlights on top of anything)
+      };
+      if (typeof mc.runWithBasemapFade === 'function') {
+        return mc.runWithBasemapFade(doSwitch);
+      }
+      doSwitch();
+    }
+
+    // Apply a full preset: switch basemap + fill all country groups
+    applyPreset(preset) {
+      if (preset.basemap) this.switchBasemap(preset.basemap);
+      this.clearAll();
+      (preset.groups || []).forEach(group => {
+        (group.countries || []).forEach(code => {
+          const feature = this._featureByIso[code];
+          if (!feature) return;
+          const iso  = this._getIso(feature);
+          const name = feature.properties.admin || feature.properties.name || iso;
+          this._addHighlight(iso, name, feature, group.color);
+        });
+      });
+      this._refreshList();
+      // Highlight active preset button
+      this._panel.querySelectorAll('.ch-preset-btn').forEach(b => {
+        b.classList.toggle('ch-preset-btn--active', b.dataset.preset === preset.name);
+      });
+    }
+
+    // ── GeoJSON ────────────────────────────────────────────────────────────────
+
+    _loadGeoJSON() {
+      const fetchWithTimeout = (url, ms) => {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : setTimeout(() => {}, ms);
+        const req   = ctrl ? fetch(url, { signal: ctrl.signal }) : fetch(url);
+        return req.finally(() => clearTimeout(timer));
+      };
+
+      // ── Phase 1: load 50m immediately so the map is interactive ──────
+      // CloudFront CDN is used first (fast, no rate-limits).
+      // GitHub raw (URL_50M) is the fallback if CloudFront is unavailable.
+      const URL_50M_CF = 'https://d2ad6b4ur7yvpq.cloudfront.net/naturalearth-3.3.0/ne_50m_admin_0_countries.geojson';
+      const load50m = () => {
+        try {
+          const cached = localStorage.getItem(CACHE_KEY_50M);
+          if (cached) {
+            this._geojsonData = JSON.parse(cached);
+            console.log('[country-highlight] 50m from cache (hit layer ready)');
+            return Promise.resolve();
+          }
+        } catch (_) {}
+        return fetchWithTimeout(URL_50M_CF, 15000)
+          .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+          .catch(() => {
+            console.log('[country-highlight] CloudFront 50m unavailable, trying GitHub raw…');
+            return fetchWithTimeout(URL_50M, 20000)
+              .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+          })
+          .then(data => {
+            this._geojsonData = data;
+            setTimeout(() => {
+              try { localStorage.setItem(CACHE_KEY_50M, JSON.stringify(data)); } catch (_) {}
+            }, 300);
+            console.log('[country-highlight] 50m loaded (' + data.features.length + ' features)');
+          });
+      };
+
+      return load50m().then(() => {
+        this._buildIsoIndex();   // index ready for preset lookups
+      });
+    }
+
+    // Ensure the countryFills and countryHit panes exist.
+    // Called at initialize() time so _addHighlight() always has a valid pane.
+    _ensurePanes() {
+      if (!this.map) return;
+      if (!this.map.getPane('countryFills')) {
+        const p = this.map.createPane('countryFills');
+        p.style.zIndex        = 410;
+        p.style.pointerEvents = 'none'; // fills are visual only — clicks pass through
+      }
+      if (!this.map.getPane('countryHit')) {
+        const p = this.map.createPane('countryHit');
+        p.style.zIndex        = 430;
+        // Keep pointer-events at browser default (auto) so SVG paths receive hover/click.
+      }
+    }
+
+    // Re-build the transparent hit layer with the current _geojsonData.
+    // Called after upgrading from 50m → 10m in the background.
+    _rebuildHitLayer() {
+      if (this._geoLayer) {
+        try { this.map.removeLayer(this._geoLayer); } catch (_) {}
+        this._geoLayer = null;
+      }
+      this._buildHitLayer();
+    }
+
+    // Re-apply all existing country fills using the new (higher-res) geometry.
+    _reapplyHighlights() {
+      const snapshot = Object.assign({}, this._highlighted);
+      Object.keys(snapshot).forEach(iso => {
+        const h = snapshot[iso];
+        // Find the new feature from the 10m dataset
+        const feat = this._featureByIso[iso];
+        if (feat) {
+          this._addHighlight(iso, h.name, feat, h.color);
+        }
+      });
+    }
+
+    _buildIsoIndex() {
+      this._featureByIso = {};
+      if (!this._geojsonData) return;
+      this._geojsonData.features.forEach(f => {
+        const p = f.properties || {};
+        // Index by every known ISO field so preset codes always resolve
+        ['iso_a3','adm0_a3','su_a3','iso_a2','wb_a3'].forEach(k => {
+          if (p[k] && p[k] !== '-99') this._featureByIso[p[k]] = f;
+        });
+        // Also store under the computed key used by _getIso (admin name fallback)
+        this._featureByIso[this._getIso(f)] = f;
+      });
+    }
+
+    // ── Hit layer ─────────────────────────────────────────────────────────────
+
+    _buildHitLayer() {
+      if (!this._geojsonData || !this.map) return;
+      this._ensurePanes();
+
+      this._geoLayer = L.geoJSON(this._geojsonData, {
+        pane : 'countryHit',
+        style: () => ({
+          fill: true, fillOpacity: 0.001, stroke: false, opacity: 0, interactive: true
+        }),
+        onEachFeature: (feature, layer) => {
+          const iso  = this._getIso(feature);
+          const name = feature.properties.admin || feature.properties.name || iso;
+
+          layer.on('click', (e) => {
+            if (!this._active) return;
+            L.DomEvent.stopPropagation(e);
+            if (this._highlighted[iso]) {
+              this._removeHighlight(iso);
+            } else {
+              this._addHighlight(iso, name, feature, this._activeColor);
+            }
+            this._refreshList();
+            // Deactivate any active preset button (manual edit)
+            this._panel.querySelectorAll('.ch-preset-btn--active')
+              .forEach(b => b.classList.remove('ch-preset-btn--active'));
+          });
+
+          layer.on('mouseover', () => {
+            if (!this._active || this._highlighted[iso]) return;
+            layer.setStyle({ fillOpacity: 0.22, fill: true, fillColor: this._activeColor });
+          });
+          layer.on('mouseout', () => {
+            if (this._highlighted[iso]) return;
+            if (this._geoLayer) this._geoLayer.resetStyle(layer);
+          });
+        }
+      }).addTo(this.map);
+    }
+
+    _getIso(feature) {
+      const p = feature.properties || {};
+      // Skip '-99' placeholder codes used by Natural Earth for disputed territories
+      const ok = v => v && v !== '-99';
+      return (ok(p.iso_a3) && p.iso_a3) ||
+             (ok(p.adm0_a3) && p.adm0_a3) ||
+             (ok(p.su_a3) && p.su_a3) ||
+             p.admin || p.name || 'UNK';
+    }
+
+    // ── Highlight management ──────────────────────────────────────────────────
+
+    _addHighlight(iso, name, feature, color) {
+      this._removeHighlight(iso);
+      let layer;
+      try {
+        layer = L.geoJSON(
+          { type: 'FeatureCollection', features: [feature] },
+          {
+            pane : 'countryFills',
+            style: { fill: true, fillColor: color, fillOpacity: this._opacity,
+                     stroke: true, color: this._lineColor, weight: 1, opacity: 0.75,
+                     interactive: false }
+          }
+        ).addTo(this.map);
+      } catch (err) {
+        console.error('[country-highlight] _addHighlight failed for', iso, err);
+        return;
+      }
+      this._highlighted[iso] = { color, name, feature, layer };
+    }
+
+    _removeHighlight(iso) {
+      const h = this._highlighted[iso];
+      if (h && h.layer) { try { this.map.removeLayer(h.layer); } catch (_) {} }
+      delete this._highlighted[iso];
+    }
+
+    _recolorHighlight(iso, newColor) {
+      const h = this._highlighted[iso];
+      if (!h) return;
+      this._addHighlight(iso, h.name, h.feature, newColor);
+    }
+
+    // ── Panel build ───────────────────────────────────────────────────────────
+
+    _buildPanel() {
+      // ── Toggle button ──────────────────────────────────────────────────────
+      const btn     = document.createElement('button');
+      btn.id        = 'ch-btn';
+      btn.className = 'ch-btn';
+      btn.title     = 'Map Style & Country Fill';
+      btn.innerHTML =
+        '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">' +
+          '<path d="M2 6h9v9H2zm11 0h9v9h-9zM2 17h9v5H2zm11 0h9v5h-9zM2 2h9v3H2zm11 0h9v3h-9z" opacity="0.85"/>' +
+        '</svg>';
+      document.body.appendChild(btn);
+      this._btn = btn;
+
+      // ── Panel ──────────────────────────────────────────────────────────────
+      const panel     = document.createElement('div');
+      panel.id        = 'ch-panel';
+      panel.className = 'ch-panel';
+      panel.innerHTML =
+        // Header
+        '<div class="ch-header">' +
+          '<span class="ch-title">MAP STYLE</span>' +
+          '<button id="ch-close" class="ch-close-btn">\u2715</button>' +
+        '</div>' +
+
+        // ── Base map ──────────────────────────────────────────────────────────
+        '<div class="ch-section-label">BASE MAP</div>' +
+        '<div class="ch-base-row" id="ch-base-row">' +
+          '<button class="ch-base-btn" data-base="satellite">SAT</button>' +
+          '<button class="ch-base-btn ch-base-btn--active" data-base="dark">DARK</button>' +
+          '<button class="ch-base-btn" data-base="light">LIGHT</button>' +
+        '</div>' +
+        '<div class="ch-base-label-offline">&#x2714; Offline cached</div>' +
+        '<div class="ch-base-row ch-base-row--mb" id="ch-base-row-mb" style="display:none">' +
+          '<button class="ch-base-btn ch-base-btn--mb" data-base="mb_satellite">MB SAT</button>' +
+          '<button class="ch-base-btn ch-base-btn--mb" data-base="mb_dark">MB DARK</button>' +
+          '<button class="ch-base-btn ch-base-btn--mb" data-base="mb_light">MB LIGHT</button>' +
+        '</div>' +
+        '<div class="ch-base-label-mb" id="ch-base-label-mb" style="display:none">&#x25CF; Mapbox (online)</div>' +
+
+
+        '<div class="ch-divider"></div>' +
+
+        // ── Overlays ──────────────────────────────────────────────────────────
+        '<div class="ch-section-label">OVERLAYS</div>' +
+        '<label class="ch-overlay-row">' +
+          '<input type="checkbox" id="ch-borders-toggle"> Land Borders' +
+        '</label>' +
+        '<label class="ch-overlay-row">' +
+          '<input type="checkbox" id="ch-coastlines-toggle"> Coastlines' +
+        '</label>' +
+
+        '<div class="ch-divider"></div>' +
+
+        // Presets moved to dedicated Preset Manager panel (#pm-panel)
+        '<div class="ch-divider"></div>' +
+
+        // ── Manual fill ───────────────────────────────────────────────────────
+        '<div class="ch-section-label">MANUAL FILL</div>' +
+        '<button id="ch-tool-btn" class="ch-tool-btn">' +
+          '<span id="ch-tool-dot" class="ch-tool-dot" style="background:#e53935"></span>' +
+          '<span id="ch-tool-label">Enable Click-to-Fill</span>' +
+        '</button>' +
+        '<div id="ch-hint" class="ch-hint" style="display:none">Click any country on the map</div>' +
+
+        '<div class="ch-opacity-row">' +
+          '<span class="ch-opacity-lbl">Opacity</span>' +
+          '<input type="range" id="ch-opacity" min="10" max="90" value="55" class="ch-opacity-slider">' +
+          '<span id="ch-opacity-val" class="ch-opacity-val">55%</span>' +
+        '</div>' +
+
+        '<div class="ch-swatches" id="ch-swatches"></div>' +
+        '<label class="ch-custom-row">' +
+          '<span>Custom</span>' +
+          '<input type="color" id="ch-custom-color" value="#e53935">' +
+        '</label>' +
+
+        '<div class="ch-divider"></div>' +
+
+        // ── Filled list ───────────────────────────────────────────────────────
+        '<div class="ch-list-header">' +
+          '<span class="ch-section-label" style="margin-bottom:0">FILLED</span>' +
+          '<span id="ch-count" class="ch-count">0</span>' +
+        '</div>' +
+        '<div id="ch-list" class="ch-list"></div>' +
+        '<button id="ch-clear-all" class="ch-clear-btn" style="display:none">Clear All</button>';
+
+      document.body.appendChild(panel);
+      this._panel = panel;
+
+      // ── Colour swatches ────────────────────────────────────────────────────
+      const swatchWrap = panel.querySelector('#ch-swatches');
+      PALETTE.forEach(color => {
+        const sw = document.createElement('button');
+        sw.className = 'ch-swatch';
+        sw.style.background = color;
+        sw.dataset.color    = color;
+        if (color === this._activeColor) sw.classList.add('ch-swatch--active');
+        sw.addEventListener('click', () => this._setActiveColor(color));
+        swatchWrap.appendChild(sw);
+      });
+
+      // ── Custom colour ──────────────────────────────────────────────────────
+      panel.querySelector('#ch-custom-color').addEventListener('input', e => {
+        this._setActiveColor(e.target.value, false);
+      });
+
+      // ── Opacity ────────────────────────────────────────────────────────────
+      const slider   = panel.querySelector('#ch-opacity');
+      const valLabel = panel.querySelector('#ch-opacity-val');
+      slider.addEventListener('input', () => {
+        this._opacity        = parseInt(slider.value, 10) / 100;
+        valLabel.textContent = slider.value + '%';
+        Object.values(this._highlighted).forEach(h => {
+          if (h.layer) h.layer.setStyle({ fillOpacity: this._opacity });
+        });
+      });
+
+      // ── Base map buttons ───────────────────────────────────────────────────
+      panel.querySelectorAll('.ch-base-btn').forEach(b => {
+        b.addEventListener('click', () => this.switchBasemap(b.dataset.base));
+      });
+
+      // Show Mapbox row when token available
+      const mbRow = panel.querySelector('#ch-base-row-mb');
+      const mbLbl = panel.querySelector('#ch-base-label-mb');
+      const hasMbToken = window.TOUCH_CONFIG && window.TOUCH_CONFIG.countryHighlights &&
+                         window.TOUCH_CONFIG.countryHighlights.mapboxToken;
+      if (mbRow && hasMbToken) { mbRow.style.display = 'flex'; if (mbLbl) mbLbl.style.display = ''; }
+
+      // ── Click-to-fill toggle ───────────────────────────────────────────────
+      const toolBtn   = panel.querySelector('#ch-tool-btn');
+      const toolLabel = panel.querySelector('#ch-tool-label');
+      toolBtn.addEventListener('click', () => {
+        const next = !this._active;
+        this.setActive(next);
+        toolLabel.textContent = next ? 'Disable Click-to-Fill' : 'Enable Click-to-Fill';
+        toolBtn.classList.toggle('ch-tool-btn--on', next);
+      });
+
+      // ── Clear all ──────────────────────────────────────────────────────────
+      panel.querySelector('#ch-clear-all').addEventListener('click', () => {
+        this.clearAll();
+        panel.querySelectorAll('.ch-preset-btn--active')
+          .forEach(b => b.classList.remove('ch-preset-btn--active'));
+      });
+
+      // ── Land Borders toggle ───────────────────────────────────────────────
+      panel.querySelector('#ch-borders-toggle').addEventListener('change', e => {
+        const mc = window.mapCore || (window.app && window.app.mapCore);
+        if (mc && mc.toggleLandBorders) mc.toggleLandBorders(e.target.checked);
+      });
+
+      // ── Coastlines toggle ─────────────────────────────────────────────────
+      panel.querySelector('#ch-coastlines-toggle').addEventListener('change', e => {
+        const mc = window.mapCore || (window.app && window.app.mapCore);
+        if (mc && mc.toggleCoastlines) mc.toggleCoastlines(e.target.checked);
+      });
+
+      // ── Toggle panel ──────────────────────────────────────────────────────
+      btn.addEventListener('click',  () => panel.classList.toggle('ch-panel--open'));
+      panel.querySelector('#ch-close').addEventListener('click', () => panel.classList.remove('ch-panel--open'));
+    }
+
+    // Populate preset buttons from config.js (called after GeoJSON is ready)
+    _populatePresets() {
+      const container = this._panel.querySelector('#ch-presets');
+      const cfg       = window.TOUCH_CONFIG && window.TOUCH_CONFIG.countryHighlights;
+      const presets   = (cfg && cfg.presets) || [];
+
+      if (!presets.length) {
+        container.innerHTML = '<span class="ch-no-presets">Add presets in config.js</span>';
+        return;
+      }
+
+      presets.forEach(preset => {
+        const btn = document.createElement('button');
+        btn.className       = 'ch-preset-btn';
+        btn.dataset.preset  = preset.name;
+        btn.title           = preset.name;
+
+        // Mini colour dots showing the groups
+        const dots = (preset.groups || []).map(g =>
+          '<span class="ch-preset-dot" style="background:' + g.color + '" title="' + (g.label || '') + '"></span>'
+        ).join('');
+
+        // Country count
+        const total = (preset.groups || []).reduce((n, g) => n + (g.countries || []).length, 0);
+
+        btn.innerHTML =
+          '<span class="ch-preset-dots">' + dots + '</span>' +
+          '<span class="ch-preset-name">' + preset.name + '</span>' +
+          '<span class="ch-preset-count">' + total + '</span>';
+
+        btn.addEventListener('click', () => this.applyPreset(preset));
+        container.appendChild(btn);
+      });
+    }
+
+    // Populate scene buttons from assets/stories/ JSON files (via StoryManager)
+    async _populateStories() {
+      const sm = window.storyManager;
+      if (!sm) return;
+
+      // Register callbacks
+      sm._onDraftChangeCb = () => this._renderDraftMarkers();
+
+      // Load fresh data
+      let list  = sm.getList();
+      if (!list.length) list = await sm.loadList();
+      let slots = sm.getSlots();
+      if (!slots.length) slots = await sm.loadSlots();
+
+      this._renderSlots(slots, list);
+      this._renderLibrary(list, slots);
+    }
+
+    // ── Render the 4 Quick Preset slots ───────────────────────────────────────
+    _renderSlots(slots, list) {
+      const wrap = this._panel.querySelector('#ch-slots');
+      if (!wrap) return;
+      wrap.innerHTML = '';
+
+      const sm = window.storyManager;
+      slots.forEach(s => {
+        const row = document.createElement('div');
+        row.className = 'ch-slot-row';
+
+        // Slot number badge
+        const num = document.createElement('span');
+        num.className   = 'ch-slot-num';
+        num.textContent = s.slot;
+
+        // Main load button
+        const btn = document.createElement('button');
+        btn.className = 'ch-slot-btn' + (s.storyId ? '' : ' ch-slot-btn--empty');
+        btn.title     = s.storyId ? ('Load: ' + (s.name || s.storyId)) : 'Empty — assign a scene';
+        btn.innerHTML = s.storyId
+          ? '<span class="ch-slot-name">' + (s.name || s.storyId) + '</span>'
+          : '<span class="ch-slot-empty">Empty</span>';
+
+        if (s.storyId) {
+          btn.addEventListener('click', async () => {
+            // Deactivate all slots + library
+            wrap.querySelectorAll('.ch-slot-btn--active').forEach(b => b.classList.remove('ch-slot-btn--active'));
+            btn.classList.add('ch-slot-btn--active');
+            if (sm) await sm.applyStory(s.storyId);
+            const clearBtn = this._panel.querySelector('#ch-scene-clear');
+            if (clearBtn) clearBtn.style.display = 'block';
+          });
+        }
+
+        // Assign ▾ button
+        const assignBtn = document.createElement('button');
+        assignBtn.className = 'ch-slot-assign';
+        assignBtn.title     = 'Assign scene to this slot';
+        assignBtn.innerHTML = '▾'; // ▾
+        assignBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this._showSlotPicker(s.slot, list, assignBtn);
+        });
+
+        row.appendChild(num);
+        row.appendChild(btn);
+        row.appendChild(assignBtn);
+        wrap.appendChild(row);
+      });
+    }
+
+    // ── Render the full scene library ─────────────────────────────────────────
+    _renderLibrary(list, slots) {
+      const container = this._panel.querySelector('#ch-scenes');
+      if (!container) return;
+
+      const sm = window.storyManager;
+
+      if (!list.length) {
+        container.innerHTML = '<span class="ch-no-presets">None saved — set fills, zoom, add markers, press Save</span>';
+        return;
+      }
+
+      container.innerHTML = '';
+      list.forEach(meta => {
+        // Find which slots reference this scene
+        const usedIn = (slots || []).filter(s => s.storyId === meta.id).map(s => s.slot);
+
+        const row = document.createElement('div');
+        row.className = 'ch-scene-row';
+
+        const countParts = [];
+        if (meta.fillCount)   countParts.push(meta.fillCount + ' fills');
+        if (meta.markerCount) countParts.push(meta.markerCount + '◎');
+        const countLabel = countParts.join(' · ') || '';
+
+        const slotBadges = usedIn.length
+          ? usedIn.map(n => '<span class="ch-scene-slot-badge">P' + n + '</span>').join('')
+          : '';
+
+        const loadBtn = document.createElement('button');
+        loadBtn.className      = 'ch-scene-btn';
+        loadBtn.dataset.storyId = meta.id;
+        loadBtn.title          = meta.description || meta.name;
+        loadBtn.innerHTML =
+          '<span class="ch-scene-name">' + meta.name + '</span>' +
+          (slotBadges ? '<span class="ch-scene-badges">' + slotBadges + '</span>' : '') +
+          (countLabel ? '<span class="ch-scene-count">' + countLabel + '</span>' : '');
+
+        loadBtn.addEventListener('click', async () => {
+          container.querySelectorAll('.ch-scene-btn--active').forEach(b => b.classList.remove('ch-scene-btn--active'));
+          loadBtn.classList.add('ch-scene-btn--active');
+          const clearBtn = this._panel.querySelector('#ch-scene-clear');
+          if (clearBtn) clearBtn.style.display = 'block';
+          if (sm) await sm.applyStory(meta.id);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'ch-scene-del';
+        delBtn.title     = 'Delete scene';
+        delBtn.innerHTML = '✕';
+        delBtn.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (!confirm('Delete "' + meta.name + '"?')) return;
+          if (sm) await sm.deleteStory(meta.id);
+          this._populateStories();
+        });
+
+        row.appendChild(loadBtn);
+        row.appendChild(delBtn);
+        container.appendChild(row);
+      });
+    }
+
+    // ── Slot assignment picker (small dropdown) ────────────────────────────────
+    _showSlotPicker(slotN, list, triggerBtn) {
+      // Remove any existing
+      const ex = document.getElementById('ch-slot-picker');
+      if (ex) { ex.remove(); return; }
+      if (!list || !list.length) { alert('No scenes in library yet. Save a scene first.'); return; }
+
+      const picker = document.createElement('div');
+      picker.id        = 'ch-slot-picker';
+      picker.className = 'ch-slot-picker';
+
+      const title = document.createElement('div');
+      title.className   = 'ch-slot-picker-title';
+      title.textContent = 'Assign to Slot ' + slotN;
+      picker.appendChild(title);
+
+      // Option: clear slot
+      const clearOpt = document.createElement('div');
+      clearOpt.className   = 'ch-slot-picker-item ch-slot-picker-item--clear';
+      clearOpt.textContent = '— Clear slot —';
+      clearOpt.addEventListener('click', async () => {
+        picker.remove();
+        const sm = window.storyManager;
+        if (sm) { await sm.clearSlot(slotN); this._populateStories(); }
+      });
+      picker.appendChild(clearOpt);
+
+      list.forEach(meta => {
+        const item = document.createElement('div');
+        item.className   = 'ch-slot-picker-item';
+        item.textContent = meta.name;
+        item.addEventListener('click', async () => {
+          picker.remove();
+          const sm = window.storyManager;
+          if (sm) { await sm.assignSlot(slotN, meta.id, meta.name); this._populateStories(); }
+        });
+        picker.appendChild(item);
+      });
+
+      // Position below/near the ▾ button that triggered it
+      document.body.appendChild(picker);
+      const btnRect = triggerBtn ? triggerBtn.getBoundingClientRect() : null;
+      if (btnRect) {
+        const pickerW = 200;
+        let left = btnRect.right - pickerW;
+        if (left < 4) left = 4;
+        // Try below button first, flip above if too close to bottom
+        let top = btnRect.bottom + 2;
+        if (top + 220 > window.innerHeight) top = btnRect.top - 220;
+        picker.style.top  = top + 'px';
+        picker.style.left = left + 'px';
+      }
+      // (body.appendChild moved above for correct positioning)
+      // Remove the duplicate appendChild below
+      setTimeout(() => {
+        document.addEventListener('mousedown', function outside(e) {
+          if (!picker.contains(e.target)) { picker.remove(); document.removeEventListener('mousedown', outside); }
+        });
+      }, 100);
+    }
+
+        // Render the draft marker list below the "Add Marker" button
+    _renderDraftMarkers() {
+      const sm = window.storyManager;
+      const wrap = this._panel.querySelector('#ch-draft-markers');
+      if (!wrap) return;
+      const markers = sm ? sm.getDraftMarkers() : [];
+      if (!markers.length) { wrap.innerHTML = ''; return; }
+      wrap.innerHTML = '';
+      markers.forEach(m => {
+        const row = document.createElement('div');
+        row.className = 'ch-draft-row';
+        const dot = document.createElement('span');
+        dot.className = 'ch-draft-dot';
+        const preset = (window.StoryManager && window.StoryManager.BUILT_IN && window.StoryManager.BUILT_IN[m.type]) || { bg: '#546E7A' };
+        dot.style.background = m.color || preset.bg;
+        const lbl = document.createElement('span');
+        lbl.className   = 'ch-draft-lbl';
+        lbl.textContent = m.name || m.type;
+        const del = document.createElement('button');
+        del.className   = 'ch-draft-del';
+        del.textContent = '✕';
+        del.title       = 'Remove marker';
+        del.addEventListener('click', () => {
+          sm.removeDraftMarker(m.id);
+          this._renderDraftMarkers();
+        });
+        row.appendChild(dot);
+        row.appendChild(lbl);
+        row.appendChild(del);
+        wrap.appendChild(row);
+      });
+    }
+
+    // Save modal (inline in panel)
+    _showSaveModal() {
+      const existing = document.getElementById('sm-save-modal');
+      if (existing) { existing.remove(); return; }
+
+      const modal = document.createElement('div');
+      modal.id        = 'sm-save-modal';
+      modal.className = 'sm-save-modal';
+      modal.innerHTML =
+        '<div class="sm-save-title">Save Preset</div>' +
+        '<input id="sm-save-name" class="sm-save-input" placeholder="Preset name…" autocomplete="off">' +
+        '<div class="sm-save-btns">' +
+          '<button id="sm-save-cancel" class="sm-save-btn sm-save-btn--cancel">Cancel</button>' +
+          '<button id="sm-save-ok"     class="sm-save-btn sm-save-btn--ok">Save</button>' +
+        '</div>';
+
+      // Position below the save button
+      const saveBtn = this._panel.querySelector('#ch-scene-save');
+      if (saveBtn) {
+        const rect = saveBtn.getBoundingClientRect();
+        modal.style.top  = (rect.bottom + 4) + 'px';
+        modal.style.left = rect.left + 'px';
+      }
+      document.body.appendChild(modal);
+      modal.querySelector('#sm-save-name').focus();
+
+      const doSave = async () => {
+        const name = (modal.querySelector('#sm-save-name').value || '').trim();
+        if (!name) { modal.querySelector('#sm-save-name').focus(); return; }
+        modal.remove();
+        const sm = window.storyManager;
+        if (!sm) return;
+        const btn = this._panel.querySelector('#ch-scene-save');
+        if (btn) btn.textContent = 'Saving…';
+        const story = await sm.captureState(name);
+        if (btn) btn.textContent = story ? 'Saved! ✓' : 'Save failed';
+        setTimeout(() => { if (btn) btn.textContent = 'Save as Preset…'; }, 2000);
+        if (story) {
+          this._populateStories();
+          sm.clearDraft();
+          this._renderDraftMarkers();
+        }
+      };
+
+      modal.querySelector('#sm-save-cancel').addEventListener('click', () => modal.remove());
+      modal.querySelector('#sm-save-ok').addEventListener('click', doSave);
+      modal.querySelector('#sm-save-name').addEventListener('keydown', e => { if (e.key === 'Enter') doSave(); if (e.key === 'Escape') modal.remove(); });
+
+      // Close if clicking outside
+      setTimeout(() => {
+        document.addEventListener('mousedown', function outside(e) {
+          if (!modal.contains(e.target)) { modal.remove(); document.removeEventListener('mousedown', outside); }
+        });
+      }, 100);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    _setActiveColor(color, updateInput) {
+      this._activeColor = color;
+      this._panel.querySelectorAll('.ch-swatch').forEach(s => {
+        s.classList.toggle('ch-swatch--active', s.dataset.color === color);
+      });
+      if (updateInput !== false) {
+        this._panel.querySelector('#ch-custom-color').value = color;
+      }
+      const dot = this._panel.querySelector('#ch-tool-dot');
+      if (dot) dot.style.background = color;
+    }
+
+    _refreshList() {
+      const list     = this._panel.querySelector('#ch-list');
+      const countEl  = this._panel.querySelector('#ch-count');
+      const clearBtn = this._panel.querySelector('#ch-clear-all');
+      const keys     = Object.keys(this._highlighted);
+
+      countEl.textContent    = keys.length;
+      clearBtn.style.display = keys.length ? 'block' : 'none';
+      list.innerHTML         = '';
+
+      keys.forEach(iso => {
+        const h   = this._highlighted[iso];
+        const row = document.createElement('div');
+        row.className = 'ch-list-row';
+
+        const dot = document.createElement('button');
+        dot.className        = 'ch-list-dot';
+        dot.style.background = h.color;
+        dot.title            = 'Re-apply active colour';
+        dot.addEventListener('click', () => { this._recolorHighlight(iso, this._activeColor); this._refreshList(); });
+
+        const nameEl = document.createElement('span');
+        nameEl.className   = 'ch-list-name';
+        nameEl.textContent = h.name;
+
+        const del = document.createElement('button');
+        del.className   = 'ch-list-del';
+        del.textContent = '\u2715';
+        del.addEventListener('click', () => { this._removeHighlight(iso); this._refreshList(); });
+
+        row.appendChild(dot);
+        row.appendChild(nameEl);
+        row.appendChild(del);
+        list.appendChild(row);
+      });
+    }
+
+    // Public API used by StoryManager
+    // iso: ISO country code (e.g. "IRN"), name: display name
+    // feature: GeoJSON feature from the internal index, color: fill color
+    addHighlight(iso, name, feature, color) {
+      this._addHighlight(iso, name, feature, color);
+      this._refreshList();
+    }
+
+    // Lookup helper so StoryManager can resolve features by ISO code
+    getFeatureByIso(iso) {
+      if (!this._featureByIso) return null;
+      if (!iso) return null;
+      const key = typeof iso === 'string' ? iso : String(iso);
+      return this._featureByIso[key] || this._featureByIso[key.toUpperCase()] || null;
+    }
+  }
+
+  window.countryHighlight = new CountryHighlight();
+})();

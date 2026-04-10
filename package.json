@@ -1,0 +1,37 @@
+{
+  "name": "touch-telestration",
+  "version": "1.0.0",
+  "description": "Broadcast Telestration System with Interactive Maps",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "start:file": "DATABASE_URL= npm start",
+    "start:db": "DATABASE_URL=${DATABASE_URL:-postgresql://touch:touch@localhost:5433/touch} npm start",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "cache-tiles": "node scripts/cache-tiles.js",
+    "cache-mideast": "node scripts/cache-tiles.js --region mideast --maxzoom 10",
+    "cache-world": "node scripts/cache-tiles.js --region world --maxzoom 6",
+    "gen-presets": "node scripts/generate-random-presets.js --basemap=basemap --zoom=mix",
+    "gen-presets:slots": "node scripts/generate-random-presets.js --basemap=basemap --zoom=mix --count=4 --clean",
+    "test:workflow:db": "node scripts/test-db-workflow.js",
+    "test:workflow:file": "node scripts/test-file-workflow.js",
+    "unused:move": "node scripts/move-to-unused-obsolete.cjs",
+    "unused:restore": "node scripts/restore-from-unused-obsolete.cjs"
+  },
+  "keywords": [
+    "telestration",
+    "leaflet",
+    "broadcast",
+    "mapping"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "argon2": "^0.41.1",
+    "dotenv": "^16.0.0",
+    "pg": "^8.13.1"
+  }
+}

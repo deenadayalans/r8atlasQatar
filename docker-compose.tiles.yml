@@ -1,0 +1,9 @@
+services:
+  tileserver:
+    image: maptiler/tileserver-gl:latest
+    container_name: touch-tileserver
+    ports:
+      - "8080:80"
+    volumes:
+      - ./tileserver:/data
+    restart: unless-stopped

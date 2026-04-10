@@ -1,0 +1,50 @@
+# TOUCH System .gitignore
+
+# Backup folders
+SYSTEM_BACKUP_*/
+WORKING_SYSTEM_BACKUP_*/
+
+# Unused assets and development files
+UNUSED_ASSETS/
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# IDE files
+.vscode/settings.json
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+._.DS_Store
+
+# Temporary files
+*.tmp
+*.temp
+*.log
+
+# Build outputs
+dist/
+build/
+
+# Development files
+*.ps1
+.cache/
+# Environment variables (secrets — never commit)
+.env
+.env.local
+.env.production
+
+# Local tile cache (broadcast pre-warm — can be large, not committed)
+tiles/
+
+# Story Manager file library (user-generated; not committed)
+assets/stories/*
+!assets/stories/README.md
+assets/scenes/**

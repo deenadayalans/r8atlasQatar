@@ -1,0 +1,2689 @@
+﻿// ===== MAIN APPLICATION =====
+// Initializes and coordinates all modules
+
+class BroadcastTelestrationApp {
+  constructor() {
+    this.mapCore = null;
+    this.telestrationTools = null;
+    this.markerSystem = null;
+    this.locationSystem = null;
+    this.animationSystem = null;
+    this.unifiedToolManager = null;
+    this.buttonManager = null;
+    
+    this.initialize();
+  }
+
+  async initialize() {
+    // Initialize modules in smaller chunks using requestAnimationFrame to prevent blocking
+    await this.initializeModulesAsync();
+    // setupGlobalEvents() also calls setupDraggableToolbar() and initializeCacheWidget() —
+    // don't call them again here to avoid duplicate event listeners and intervals.
+    this.setupGlobalEvents();
+  }
+
+  async initializeModulesAsync() {
+    // Initialize core modules with frame breaks to prevent blocking
+    await this.nextFrame();
+    this.mapCore = new MapCore();
+    window.mapCore = this.mapCore;   // expose for cross-module access
+    // countryHighlight.initialize() runs inside MapCore() before window.mapCore is set,
+    // so switchBasemap('dark') there is a no-op — call it here after window.mapCore is ready.
+    if (window.countryHighlight) window.countryHighlight.switchBasemap('dark');
+
+    // Initialize StoryManager — gives countryHighlight the story preset panel data
+    if (window.storyManager && window.countryHighlight && this.mapCore) {
+      window.storyManager.initialize(
+        this.mapCore.map,
+        window.countryHighlight
+      ).then(() => {
+        // GeoJSON may have already loaded and _populateStories() returned early
+        // because window.storyManager wasn't set yet — trigger it now.
+        if (window.countryHighlight && window.countryHighlight._populateStories) {
+          window.countryHighlight._populateStories();
+        }
+        this._refreshSlotIndicators();
+      });
+    }
+    
+    await this.nextFrame();
+    this.telestrationTools = new TelestrationTools(this.mapCore);
+    
+    await this.nextFrame();
+    this.markerSystem = new MarkerSystem(this.mapCore);
+    
+    await this.nextFrame();
+    this.locationSystem = new LocationSystem(this.mapCore);
+    
+    await this.nextFrame();
+    this.animationSystem = new AnimationSystem(this.mapCore);
+    
+    await this.nextFrame();
+    this.unifiedToolManager = new UnifiedToolManager(this.mapCore, this.telestrationTools, this.markerSystem);
+    
+    await this.nextFrame();
+    this.buttonManager = new ButtonManager();
+    
+    await this.nextFrame();
+    // Initialize simple media overlay
+    if (window.SimpleMediaOverlay) {
+      window.simpleMediaOverlay = new SimpleMediaOverlay();
+      this.mediaOverlay = window.simpleMediaOverlay;
+    }
+    
+    await this.nextFrame();
+    // Set navigate tool as default
+    if (this.telestrationTools) {
+      this.telestrationTools.setTool('navigate');
+    }
+    
+    await this.nextFrame();
+    // Initialize debug panel
+    if (window.DebugPanel) {
+      this.debugPanel = new DebugPanel(this);
+      window.debugPanel = this.debugPanel;
+      window.logger && window.logger.log('🔧 Debug panel initialized - click debug button in bottom-left corner', 'system');
+    }
+    
+    // Make this app instance globally available
+    window.app = this;
+
+    // POI panel is handled entirely by initializePoiBtn() in setupGlobalEvents()
+  }
+
+  nextFrame() {
+    return new Promise(resolve => requestAnimationFrame(resolve));
+  }
+
+  // Helper function to add optimized touch events (still needed for dragging and zoom)
+  addTouchEvent(element, eventType, handler, needsPreventDefault = true) {
+    const options = needsPreventDefault ? { passive: false } : { passive: true };
+    element.addEventListener(eventType, handler, options);
+  }
+
+  // Initialize and update cache status widget
+  initializeCacheWidget() {
+    if (this._cacheWidgetInit) return;  // guard against double-init
+    this._cacheWidgetInit = true;
+    this.updateCacheStatus();
+
+    // Poll more frequently while pre-warm is running, then slow down
+    const pollInterval = () => {
+      this.updateCacheStatus().then(() => {
+        const bar = document.getElementById('precache-progress-wrap');
+        const isRunning = bar && bar.style.display !== 'none';
+        this._cacheWidgetTimeout = setTimeout(pollInterval, isRunning ? 3000 : 30000);
+      });
+    };
+    this._cacheWidgetTimeout = setTimeout(pollInterval, 2000);
+  }
+
+  async updateCacheStatus() {
+    try {
+      // Get storage usage
+      let storageUsed = 'N/A';
+      if ('storage' in navigator && 'estimate' in navigator.storage) {
+        const estimate = await navigator.storage.estimate();
+        const usedMB = (estimate.usage / (1024 * 1024)).toFixed(1);
+        storageUsed = `${usedMB} MB`;
+      }
+
+      // Check SW cache status
+      let cacheStatus = 'N/A';
+      let filesCached = '0';
+      if ('serviceWorker' in navigator) {
+        const registration = await navigator.serviceWorker.getRegistration();
+        cacheStatus = registration ? 'Active' : 'None';
+        if ('caches' in window) {
+          try {
+            const cacheNames = await caches.keys();
+            const appCache = cacheNames.find(n => n.includes('touch-app'));
+            if (appCache) {
+              const cache = await caches.open(appCache);
+              const requests = await cache.keys();
+              filesCached = requests.length.toString();
+            } else {
+              filesCached = cacheNames.length + ' caches';
+            }
+          } catch (e) { filesCached = 'N/A'; }
+        }
+      }
+
+      // Query server tile cache status
+      try {
+        const tileStatus = await fetch('/api/tiles/status').then(r => r.json());
+        const tileSpan = document.getElementById('tile-cache-count');
+        const precacheBar = document.getElementById('precache-progress-wrap');
+        if (tileSpan) {
+          tileSpan.textContent = tileStatus.cached.toLocaleString() + ' tiles';
+        }
+        // Show/hide pre-warm progress bar
+        if (precacheBar) {
+          const pc = tileStatus.precache;
+          if (pc.running && pc.total > 0) {
+            const pct = Math.round((pc.done / pc.total) * 100);
+            precacheBar.style.display = 'block';
+            const bar = document.getElementById('precache-progress-bar');
+            const lbl = document.getElementById('precache-progress-lbl');
+            if (bar) bar.style.width = pct + '%';
+            if (lbl) lbl.textContent = `Caching maps… ${pc.done.toLocaleString()}/${pc.total.toLocaleString()} (${pct}%)`;
+          } else {
+            precacheBar.style.display = 'none';
+          }
+        }
+      } catch (_) {}
+
+      // Update UI
+      const storageSpan = document.getElementById('storage-used');
+      const cacheSpan   = document.getElementById('cache-status');
+      const filesSpan   = document.getElementById('files-cached');
+      if (storageSpan) storageSpan.textContent = storageUsed;
+      if (cacheSpan)   cacheSpan.textContent   = cacheStatus;
+      if (filesSpan)   filesSpan.textContent   = filesCached;
+
+    } catch (error) {
+      window.logger && window.logger.error('Cache status update failed:', 'system', error);
+    }
+  }
+
+
+  setupGlobalEvents() {
+    // No keyboard shortcuts - touch-only interface
+
+    // Location button events — slot-aware handler
+    // Left-click: load assigned scene (if any), else fly to coordinates
+    // Right-click: open scene assignment picker
+    document.querySelectorAll('.location-btn').forEach(btn => {
+      const slotN = btn.dataset.slot ? parseInt(btn.dataset.slot) : null;
+
+      this.buttonManager.setupButtonPair(btn, {
+        category: 'location',
+        preventMedia: true,
+        handler: async (e) => {
+          const sm = window.storyManager;
+          if (slotN && sm) {
+            const slots = sm.getSlots();
+            const slot  = slots.find(s => s.slot === slotN);
+            if (slot && slot.storyId) {
+              await sm.applyStory(slot.storyId);
+              this._refreshSlotIndicators(slotN);  // dark only this slot
+              return;
+            }
+          }
+          // Fallback: plain fly-to (no scene assigned)
+          this._refreshSlotIndicators(null);  // all light
+          const lat  = parseFloat(btn.dataset.lat);
+          const lng  = parseFloat(btn.dataset.lng);
+          const zoom = parseInt(btn.dataset.zoom);
+          if (this.mapCore) {
+            this.mapCore.getMap().flyTo([lat, lng], zoom, { animate: true, duration: 2 });
+          }
+        }
+      });
+
+      // Right-click → open scene picker for this slot
+      if (slotN) {
+        btn.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this._openSlotPickerForBtn(slotN, btn);
+        });
+      }
+    });
+
+    // Refresh location button indicators once storyManager is ready
+    this._refreshSlotIndicators();
+
+    // Home button — go to default view: preset (if set) or simple default (clear + fly to default)
+    const homeBtn = document.getElementById('home-base-map');
+    if (homeBtn) {
+      let homeDebounce = 0;
+      const runHome = async () => {
+        const sm = window.storyManager;
+        if (!sm) return;
+        try { await sm.loadHomeDefault(); } catch (_) { /* use in-memory if API fails */ }
+        const homeId = sm.getHomeDefault();
+        if (homeId) {
+          await sm.applyStory(homeId);
+          this._refreshSlotIndicators(null);
+          return;
+        }
+        this._resetToBaseMap();
+        const map = this.mapCore && this.mapCore.getMap();
+        if (map) {
+          map.flyTo([50.4501, 30.5234], 6, { animate: true, duration: 1.5 });
+        }
+        if (window.countryHighlight && typeof window.countryHighlight.switchBasemap === 'function') {
+          window.countryHighlight.switchBasemap('dark');
+        }
+      };
+      const onHome = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (Date.now() - homeDebounce < 500) return;
+        homeDebounce = Date.now();
+        if (this.buttonManager) {
+          this.buttonManager.handleMediaOverlay(homeBtn, 'location');
+          this.buttonManager.setActiveButton('location', homeBtn);
+        }
+        runHome().catch(err => console.error('[App] Home button error:', err));
+      };
+      ['click', 'touchend'].forEach(ev => {
+        homeBtn.addEventListener(ev, onHome, { passive: false, capture: true });
+      });
+    }
+
+    // Marker button events - unified handler (Category 1: Static Markers + Category 2: Directional)
+    const markerTypes = ['pin', 'radar', 'explosion', 'flag', 'soldier'];
+    markerTypes.forEach(type => {
+      const buttonId = `marker-${type}`;
+      const element = document.getElementById(buttonId);
+      
+      if (element) {
+        this.buttonManager.setupButtonPair(element, {
+          category: 'marker',
+          colorPickerAction: 'marker',
+          handler: (e) => {
+            window.logger && window.logger.log(`Activated marker: ${type}`, 'markers');
+            this.telestrationTools.setTool(type);
+            
+            // Handle flag picker visibility when flag marker is selected
+            this.handleFlagPickerVisibility(type);
+          }
+        });
+      }
+    });
+
+    // Telestration tool button events - unified handler
+    const telestrationTools = ['draw', 'arrow', 'region', 'ruler', 'navigate'];
+    telestrationTools.forEach(tool => {
+      const buttonId = `tool-${tool}`;
+      const element = document.getElementById(buttonId);
+      
+      if (element) {
+        this.buttonManager.setupButtonPair(element, {
+          category: 'tool',
+          colorPickerAction: tool,
+          handler: (e) => {
+            window.logger && window.logger.log(`Activated telestration tool: ${tool}`, 'telestration');
+            
+            // Hide flag picker when switching to telestration tools
+            this.handleFlagPickerVisibility('telestration');
+            
+            // Deactivate animation mode when switching to DRAWING tools (not navigate)
+            if (this.animationSystem && tool !== 'navigate') {
+              this.animationSystem.deactivate();
+            }
+            
+            this.telestrationTools.setTool(tool);
+          }
+        });
+      }
+    });
+
+    // Color picker button events
+    this.setupColorPickerEvents();
+    
+    // Initialize color picker with blue color selected
+    this.initializeColorPickerSelection();
+
+    // Flag picker button events
+    this.setupFlagPickerEvents();
+    
+    // Initialize flag picker with Iran flag selected
+    this.initializeFlagPickerSelection();
+
+    // Media buttons are now handled by MediaManager with proper touch events
+    // No need for manual setup here
+
+    // Clear all button - unified handler with special media logic
+    const clearBtn = document.getElementById('clear-all');
+    if (clearBtn) {
+      this.buttonManager.setupButtonPair(clearBtn, {
+        category: 'utility',
+        colorPickerAction: 'clear',
+        preventMedia: false,
+        handler: (e) => {
+          window.logger && window.logger.log('🗑️ Clear all activated', 'system');
+          
+          // Hide flag picker when clearing
+          this.handleFlagPickerVisibility('clear');
+          
+          this.clearAll();
+        }
+      });
+    }
+
+    // Undo button - unified handler with proper feedback
+    const undoBtn = document.getElementById('undo-last');
+    if (undoBtn) {
+      window.logger && window.logger.log('🔧 Setting up undo button event handlers', 'system');
+      
+      // Clear any existing event listeners to prevent duplicates
+      const newUndoBtn = undoBtn.cloneNode(true);
+      undoBtn.parentNode.replaceChild(newUndoBtn, undoBtn);
+      
+      this.buttonManager.setupButtonPair(newUndoBtn, {
+        category: 'utility',
+        preventMedia: false,
+        handler: (e) => {
+          const timestamp = Date.now();
+          window.logger && window.logger.log(`↶ Undo activated at ${timestamp} - Event type: ${e.type}`, 'system');
+          this.undoLast();
+        }
+      });
+    }
+
+    // Animation buttons - unified handler (Category 4: Path Animation Markers)
+    const animationTypes = ['jet', 'missile', 'airstrike'];  // Match actual asset files
+    animationTypes.forEach(type => {
+      const buttonId = `anim-${type}`;
+      const element = document.getElementById(buttonId);
+      
+      if (element) {
+        this.buttonManager.setupButtonPair(element, {
+          category: 'animation',
+          colorPickerAction: 'animation',
+          handler: (e) => {
+            // Hide flag picker when switching to animation tools
+            this.handleFlagPickerVisibility('animation');
+            
+            if (this.animationSystem) {
+              this.animationSystem.setAnimationType(type);
+            }
+          }
+        });
+      }
+    });
+
+    // Dev Tools - Force refresh button
+    document.getElementById('dev-force-refresh')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      this.forceRefresh();
+    });
+
+    // Dev Tools - Clear cache button
+    document.getElementById('dev-clear-cache')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      this.clearAppCache();
+    });
+
+    // Dev Tools - Clear storage button
+    document.getElementById('dev-clear-storage')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      this.clearStorage();
+    });
+
+    // Initialize cache status widget
+    this.initializeCacheWidget();
+
+    // Prevent context menu on right click for better touch experience
+    document.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
+
+    // Handle window resize
+    window.addEventListener('resize', () => {
+      if (this.mapCore) {
+        setTimeout(() => {
+          this.mapCore.getMap().invalidateSize();
+        }, 100);
+      }
+    });
+
+    // Close all floating panels when the user clicks/taps the map
+    if (this.mapCore) {
+      this.mapCore.getMap().on('click', () => {
+        const lcPanel  = document.getElementById('label-colors-panel');
+        const chPanel  = document.getElementById('ch-panel');
+        const poiPanel = document.getElementById('poi-panel');
+        const lcBtn    = document.getElementById('label-colors-btn');
+        const msBtn    = document.getElementById('map-style-btn');
+        const poiBtn   = document.getElementById('poi-btn');
+        lcPanel  && lcPanel.classList.remove('lcp-open');
+        lcBtn    && lcBtn.classList.remove('lcp-active');
+        chPanel  && chPanel.classList.remove('ch-panel--open');
+        msBtn    && msBtn.classList.remove('ms-active');
+        poiPanel && poiPanel.classList.remove('poi-panel--open');
+        poiBtn   && poiBtn.classList.remove('poi-active');
+        const pmPanel = document.getElementById('pm-panel');
+        const pmBtn   = document.getElementById('pm-btn');
+        pmPanel  && pmPanel.classList.remove('pm-panel--open');
+        pmBtn    && pmBtn.classList.remove('pm-active');
+      });
+    }
+
+    // Make toolbar draggable with multitouch support
+    this.setupDraggableToolbar();
+
+    // Label colour picker panel
+    this.initializeLabelColorPicker();
+
+    // Map Style panel button
+    this.initializeMapStyleBtn();
+
+    // POI / Locations panel button
+    this.initializePoiBtn();
+
+    // Preset Manager panel
+    this.initializePresetManager();
+    // Combined Scene panel (Style + Labels + Presets + Locations + Markers + POI)
+    this.initializeScenePanel();
+
+    // Scene panel button
+    const sceneBtn = document.getElementById('scene-panel-btn');
+    if (sceneBtn) {
+      sceneBtn.addEventListener('click', () => {
+        if (typeof this.openScenePanel === 'function') this.openScenePanel('style');
+    );
+    }
+    const pmBtn = document.getElementById('pm-btn');
+    if (pmBtn) {
+      pmBtn.addEventListener('click', () => {
+        if (typeof this.openScenePanel === 'function') this.openScenePanel('presets');
+      });
+    }
+  }
+
+  }
+
+  // ── Map Style button (in zoom panel, below Aa) ──────────────────────────
+  initializeMapStyleBtn() {
+    const btn   = document.getElementById('map-style-btn');
+    const panel = document.getElementById('ch-panel');
+    const close = document.getElementById('ch-close');
+    if (!btn) return;
+
+    // Country-highlight may not be ready yet — wait up to 3 s for the panel
+    const wire = () => {
+      const p = document.getElementById('ch-panel');
+      if (!p) { setTimeout(wire, 300); return; }
+
+      btn.addEventListener('click', () => {
+        const isOpen = p.classList.toggle('ch-panel--open');
+        btn.classList.toggle('ms-active', isOpen);
+        if (isOpen) {
+          this.updateMapStylePanelPosition();
+          // Refresh scene library each time panel opens (catches first-open timing edge case)
+          if (window.countryHighlight && window.countryHighlight._populateStories) {
+            window.countryHighlight._populateStories();
+          }
+          // Close other panels
+          const lcPanel = document.getElementById('label-colors-panel');
+          const lcBtn   = document.getElementById('label-colors-btn');
+          lcPanel && lcPanel.classList.remove('lcp-open');
+          lcBtn   && lcBtn.classList.remove('lcp-active');
+          const poiPanel = document.getElementById('poi-panel');
+          const poiBtn   = document.getElementById('poi-btn');
+          poiPanel && poiPanel.classList.remove('poi-panel--open');
+          poiBtn   && poiBtn.classList.remove('poi-active');
+        }
+      });
+
+      const closeEl = p.querySelector('#ch-close');
+      closeEl && closeEl.addEventListener('click', () => {
+        btn.classList.remove('ms-active');
+      });
+    };
+    wire();
+  }
+
+  // ── Slot indicator helpers ───────────────────────────────────────────────────
+  // Update GZ/GC/KY/RF buttons: show first 2 chars of scene name, light by default,
+  // dark only for the currently active slot.
+  _refreshSlotIndicators(activeSlotN) {
+    const sm = window.storyManager;
+    document.querySelectorAll('.location-btn[data-slot]').forEach(btn => {
+      const slotN = parseInt(btn.dataset.slot);
+      // Stash original label once
+      if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent.trim();
+      const orig = btn.dataset.origLabel;
+
+      // Reset inline overrides
+      btn.style.whiteSpace = '';
+      btn.style.lineHeight = '';
+      btn.style.fontSize   = '';
+
+      if (!sm) { btn.textContent = orig; btn.classList.remove('loc-btn--has-scene', 'loc-btn--active'); return; }
+      const slots = sm.getSlots();
+      const slot  = slots.find(s => s.slot === slotN);
+
+      if (slot && slot.storyId) {
+        // First 2 characters, uppercase — same style as the original GZ/GC labels
+        const fullName = slot.name || slot.storyId;
+        btn.textContent = fullName.slice(0, 2).toUpperCase();
+        btn.title       = fullName + ' — right-click to reassign';
+        btn.classList.add('loc-btn--has-scene');
+      } else {
+        btn.textContent = orig;
+        btn.title       = orig + ' — right-click to assign scene';
+        btn.classList.remove('loc-btn--has-scene');
+      }
+
+      // Only the active slot is dark; all others are light
+      btn.classList.toggle('loc-btn--active', slotN === activeSlotN);
+    });
+  }
+
+  // Open a floating scene-picker anchored to a toolbar location button
+  _openSlotPickerForBtn(slotN, btn) {
+    const sm = window.storyManager;
+    const existingPicker = document.getElementById('slot-picker-popup');
+    if (existingPicker) { existingPicker.remove(); return; }
+
+    const list = sm ? sm.getList() : [];
+    if (!list.length) {
+      // Offer to open the Map Style panel instead
+      const panel = document.getElementById('ch-panel');
+      if (panel) panel.classList.add('ch-panel--open');
+      return;
+    }
+
+    const picker = document.createElement('div');
+    picker.id        = 'slot-picker-popup';
+    picker.className = 'ch-slot-picker';
+
+    const title = document.createElement('div');
+    title.className   = 'ch-slot-picker-title';
+    title.textContent = 'Assign to slot ' + slotN;
+    picker.appendChild(title);
+
+    const clearOpt = document.createElement('div');
+    clearOpt.className   = 'ch-slot-picker-item ch-slot-picker-item--clear';
+    clearOpt.textContent = '— Clear slot —';
+    clearOpt.addEventListener('click', async () => {
+      picker.remove();
+      if (sm) { await sm.clearSlot(slotN); this._refreshSlotIndicators(); if (window.countryHighlight && window.countryHighlight._populateStories) window.countryHighlight._populateStories(); }
+    });
+    picker.appendChild(clearOpt);
+
+    list.forEach(meta => {
+      const item = document.createElement('div');
+      item.className   = 'ch-slot-picker-item';
+      item.textContent = meta.name;
+      item.addEventListener('click', async () => {
+        picker.remove();
+        if (sm) { await sm.assignSlot(slotN, meta.id, meta.name); this._refreshSlotIndicators(); if (window.countryHighlight && window.countryHighlight._populateStories) window.countryHighlight._populateStories(); }
+      });
+      picker.appendChild(item);
+    });
+
+    // Position above the button
+    document.body.appendChild(picker);
+    const rect = btn.getBoundingClientRect();
+    const pw   = 200;
+    let left = rect.left;
+    if (left + pw > window.innerWidth) left = window.innerWidth - pw - 4;
+    picker.style.top  = (rect.top - picker.offsetHeight - 4) + 'px';
+    picker.style.left = left + 'px';
+    // Reposition after render (height not available on first frame)
+    requestAnimationFrame(() => {
+      picker.style.top = (rect.top - picker.offsetHeight - 4) + 'px';
+    });
+
+    setTimeout(() => {
+      document.addEventListener('mousedown', function outside(e) {
+        if (!picker.contains(e.target)) { picker.remove(); document.removeEventListener('mousedown', outside); }
+      });
+    }, 100);
+  }
+
+  // ── Preset Manager ─────────────────────────────────────────────────────────
+  initializePresetManager() {
+    const btn   = document.getElementById('pm-btn');
+    const panel = document.getElementById('pm-panel');
+    const close = document.getElementById('pm-close');
+    if (!btn || !panel) return;
+
+    // State
+    let _editingId   = null;   // scene currently being edited
+    let _editingName = '';
+
+    // ── Panel open/close ─────────────────────────────────────────────────
+    btn.addEventListener('click', () => {
+      const isOpen = panel.classList.toggle('pm-panel--open');
+      btn.classList.toggle('pm-active', isOpen);
+      if (isOpen) {
+        this._positionPanel(panel, btn);
+        this._pmRefresh();
+        // Close other panels
+        ['ch-panel','label-colors-panel','poi-panel'].forEach(id => {
+          document.getElementById(id)?.classList.remove('ch-panel--open','lcp-open','poi-panel--open');
+        });
+      }
+    });
+    close && close.addEventListener('click', () => {
+      panel.classList.remove('pm-panel--open');
+      btn.classList.remove('pm-active');
+    });
+
+    // ── Add Marker button ────────────────────────────────────────────────
+    document.getElementById('pm-add-marker')?.addEventListener('click', () => {
+      const sm = window.storyManager;
+      if (!sm) return;
+      sm.startAddMarker();
+      sm._onDraftChangeCb = () => this._pmRenderDraftMarkers();
+    });
+
+    // ── Save as New Scene ────────────────────────────────────────────────
+    document.getElementById('pm-save-btn')?.addEventListener('click', () => {
+      this._pmShowSaveModal(null);
+    });
+
+    // ── Update (save over existing) ──────────────────────────────────────
+    document.getElementById('pm-update-btn')?.addEventListener('click', async () => {
+      if (!_editingId) return;
+      const sm = window.storyManager;
+      if (!sm) return;
+      document.getElementById('pm-update-btn').textContent = 'Saving…';
+      const story = await sm.captureState(_editingName, _editingId);
+      document.getElementById('pm-update-btn').textContent = 'Update';
+      if (story) {
+        this._pmRefresh();
+        this._pmShowResetPrompt(story.name);
+      }
+    });
+
+    // ── Cancel edit ──────────────────────────────────────────────────────
+    document.getElementById('pm-cancel-edit')?.addEventListener('click', () => {
+      _editingId = null; _editingName = '';
+      this._pmSetEditBanner(null, null);
+      this._pmRefresh();
+    });
+
+    // ── Clear all presets ────────────────────────────────────────────────
+    document.getElementById('pm-clear-all')?.addEventListener('click', async () => {
+      if (!confirm('Delete all saved presets? Slot assignments and home default will be reset.')) return;
+      const sm = window.storyManager;
+      if (sm) {
+        await sm.deleteAllStories();
+        this._pmClearEditing();
+        this._pmRefresh();
+      }
+      this._refreshSlotIndicators(null);
+      if (window.countryHighlight?._populateStories) window.countryHighlight._populateStories();
+    });
+
+    // ── Expose helpers to class ──────────────────────────────────────────
+    this._pmEditingId   = () => _editingId;
+    this._pmSetEditing  = (id, name) => {
+      _editingId = id; _editingName = name;
+      this._pmSetEditBanner(id, name);
+      this._pmRefresh();
+    };
+    this._pmClearEditing = () => {
+      _editingId = null; _editingName = '';
+      this._pmSetEditBanner(null, null);
+    };
+
+    // Initial render after story manager loads
+    setTimeout(() => this._pmRefresh(), 500);
+  }
+
+  _positionPanel(panel, btn) {
+    // Open to the right of the main toolbar so it does not cover toolbar menus
+    const toolbar = document.getElementById('broadcast-toolbar');
+    const margin = 10;
+    if (toolbar) {
+      const tr = toolbar.getBoundingClientRect();
+      panel.style.left  = (tr.right + margin) + 'px';
+      panel.style.right = '';
+      panel.style.top   = Math.max(margin, tr.top) + 'px';
+    } else {
+      const r = btn.getBoundingClientRect();
+      panel.style.left  = (r.right + margin) + 'px';
+      panel.style.right = '';
+      panel.style.top   = (r.bottom + 4) + 'px';
+    }
+  }
+
+  async _pmRefresh() {
+    const sm = window.storyManager;
+    if (!sm) return;
+    let list  = sm.getList();  if (!list.length)  list  = await sm.loadList();
+    let slots = sm.getSlots(); if (!slots.length) slots = await sm.loadSlots();
+    await sm.loadHomeDefault();
+    this._pmRenderSlots(slots, list);
+    this._pmRenderLibrary(list, slots);
+    this._pmRenderDraftMarkers();
+    this._refreshSlotIndicators(this._pmEditingId ? null : undefined);
+  }
+
+  _pmSetEditBanner(id, name) {
+    const banner = document.getElementById('pm-edit-banner');
+    const label  = document.getElementById('pm-edit-label');
+    const saveBtn = document.getElementById('pm-save-btn');
+    if (!banner) return;
+    if (id) {
+      banner.style.display = 'flex';
+      if (label) label.textContent = 'Editing: ' + (name || id);
+      if (saveBtn) saveBtn.textContent = 'Save as New Scene…';
+    } else {
+      banner.style.display = 'none';
+      if (saveBtn) saveBtn.textContent = 'Save as New Scene…';
+    }
+  }
+
+  _pmRenderSlots(slots, list) {
+    const wrap = document.getElementById('pm-slots');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const sm = window.storyManager;
+    slots.forEach(s => {
+      const row = document.createElement('div');
+      row.className = 'pm-slot-row';
+
+      const num = document.createElement('span');
+      num.className = 'pm-slot-num';
+      num.textContent = s.slot;
+
+      const btn = document.createElement('button');
+      btn.className = 'pm-slot-btn' + (s.storyId ? '' : ' pm-slot-btn--empty');
+      btn.title = s.storyId ? ('Load: ' + (s.name || s.storyId)) : 'Empty — assign a scene';
+      btn.innerHTML = s.storyId
+        ? '<span class="pm-slot-name">' + s.name + '</span>'
+        : '<span class="pm-slot-empty">Empty</span>';
+
+      if (s.storyId && sm) {
+        btn.addEventListener('click', async () => {
+          wrap.querySelectorAll('.pm-slot-btn--active').forEach(b => b.classList.remove('pm-slot-btn--active'));
+          btn.classList.add('pm-slot-btn--active');
+          await sm.applyStory(s.storyId);
+          this._refreshSlotIndicators(s.slot);
+        });
+      }
+
+      const assignBtn = document.createElement('button');
+      assignBtn.className = 'pm-slot-assign';
+      assignBtn.title = 'Assign scene to slot';
+      assignBtn.textContent = '▾';
+      assignBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._pmShowSlotPicker(s.slot, list, assignBtn);
+      });
+
+      row.appendChild(num);
+      row.appendChild(btn);
+      row.appendChild(assignBtn);
+      wrap.appendChild(row);
+    });
+  }
+
+  _pmRenderLibrary(list, slots) {
+    const container = document.getElementById('pm-scenes');
+    if (!container) return;
+    if (!list.length) {
+      container.innerHTML = '<span class="pm-no-scenes">No scenes saved yet.<br>Set fills, zoom, add markers, then press Save.</span>';
+      return;
+    }
+    container.innerHTML = '';
+    const editingId = this._pmEditingId ? this._pmEditingId() : null;
+    const homeId = window.storyManager ? window.storyManager.getHomeDefault() : null;
+    const homeMeta = list.find(m => m.id === homeId);
+    const defaultLabel = homeMeta ? homeMeta.name : (homeId ? 'Preset (deleted?)' : 'Simple default (clear map, default view)');
+    const defaultRow = document.createElement('div');
+    defaultRow.className = 'pm-default-row';
+    defaultRow.innerHTML = '<span class="pm-default-label">Home button:</span> <span class="pm-default-value">' + defaultLabel + '</span>' + (homeId ? '<button type="button" class="pm-scene-act pm-home-clear" title="Use simple default">Simple default</button>' : '');
+    container.appendChild(defaultRow);
+    if (homeId && defaultRow.querySelector('.pm-home-clear')) {
+      defaultRow.querySelector('.pm-home-clear').addEventListener('click', async () => {
+        const sm = window.storyManager;
+        if (sm) { await sm.setHomeDefault(null); this._pmRefresh(); }
+      });
+    }
+    list.forEach(meta => {
+      const usedIn = (slots || []).filter(s => s.storyId === meta.id).map(s => 'P' + s.slot);
+      const isHome = meta.id === (window.storyManager ? window.storyManager.getHomeDefault() : null);
+      const row = document.createElement('div');
+      row.className = 'pm-scene-row' + (meta.id === editingId ? ' pm-scene-row--editing' : '') + (isHome ? ' pm-scene-row--home' : '');
+
+      const info = document.createElement('div');
+      info.className = 'pm-scene-info';
+      const homeBadge = isHome ? '<span class="pm-slot-badge pm-home-badge">Home</span>' : '';
+      const badges = usedIn.map(p => '<span class="pm-slot-badge">' + p + '</span>').join('') + homeBadge;
+      info.innerHTML = '<span class="pm-scene-name">' + meta.name + '</span>' + badges;
+
+      const actions = document.createElement('div');
+      actions.className = 'pm-scene-actions';
+
+      // Load button
+      const loadBtn = document.createElement('button');
+      loadBtn.className = 'pm-scene-act pm-scene-act--load';
+      loadBtn.textContent = '▶';
+      loadBtn.title = 'Load scene';
+      loadBtn.addEventListener('click', async () => {
+        const sm = window.storyManager;
+        if (sm) await sm.applyStory(meta.id);
+        container.querySelectorAll('.pm-scene-row').forEach(r => r.classList.remove('pm-scene-row--active'));
+        row.classList.add('pm-scene-row--active');
+      });
+
+      // Edit button
+      const editBtn = document.createElement('button');
+      editBtn.className = 'pm-scene-act pm-scene-act--edit';
+      editBtn.textContent = meta.id === editingId ? '✏ Editing' : '✏';
+      editBtn.title = 'Load & edit this scene';
+      editBtn.addEventListener('click', async () => {
+        const sm = window.storyManager;
+        if (sm) await sm.applyStory(meta.id);
+        this._pmSetEditing(meta.id, meta.name);
+        this._pmRefresh();
+        // Close panel to see map for editing
+        document.getElementById('pm-panel')?.classList.remove('pm-panel--open');
+        document.getElementById('pm-btn')?.classList.remove('pm-active');
+      });
+
+      // Set as Home button
+      const homeBtn = document.createElement('button');
+      homeBtn.className = 'pm-scene-act pm-scene-act--home' + (isHome ? ' pm-scene-act--home-active' : '');
+      homeBtn.textContent = '⌂';
+      homeBtn.title = isHome ? 'Current home view' : 'Set as Home (Home button will load this scene)';
+      homeBtn.addEventListener('click', async () => {
+        const sm = window.storyManager;
+        if (!sm) return;
+        await sm.setHomeDefault(isHome ? null : meta.id);
+        this._pmRefresh();
+      });
+
+      // Delete button
+      const delBtn = document.createElement('button');
+      delBtn.className = 'pm-scene-act pm-scene-act--del';
+      delBtn.textContent = '✕';
+      delBtn.title = 'Delete scene';
+      delBtn.addEventListener('click', async () => {
+        if (!confirm('Delete scene "' + meta.name + '"?')) return;
+        const sm = window.storyManager;
+        if (sm) await sm.deleteStory(meta.id);
+        this._pmRefresh();
+        if (window.countryHighlight?._populateStories) window.countryHighlight._populateStories();
+      });
+
+      actions.appendChild(loadBtn);
+      actions.appendChild(homeBtn);
+      actions.appendChild(editBtn);
+      actions.appendChild(delBtn);
+      row.appendChild(info);
+      row.appendChild(actions);
+      container.appendChild(row);
+    });
+  }
+
+  _pmRenderDraftMarkers() {
+    const wrap = document.getElementById('pm-draft-markers');
+    if (!wrap) return;
+    const sm = window.storyManager;
+    const drafts = sm ? sm.getDraftMarkers() : [];
+    wrap.innerHTML = '';
+    drafts.forEach(m => {
+      const row = document.createElement('div');
+      row.className = 'pm-draft-row';
+      const b = (window.StoryManager && window.StoryManager.BUILT_IN) || {};
+      const preset = b[m.type] || { sym: '●', bg: '#546E7A' };
+      row.innerHTML =
+        '<span class="pm-draft-dot" style="background:' + (m.color || preset.bg) + '">' + preset.sym + '</span>' +
+        '<span class="pm-draft-lbl">' + (m.name || m.type) + '</span>' +
+        '<button class="pm-draft-del" data-id="' + m.id + '">✕</button>';
+      row.querySelector('.pm-draft-del').addEventListener('click', () => {
+        if (sm) sm.removeDraftMarker(m.id);
+        this._pmRenderDraftMarkers();
+      });
+      wrap.appendChild(row);
+    });
+  }
+
+  _pmShowSlotPicker(slotN, list, triggerBtn) {
+    const existing = document.getElementById('pm-slot-picker');
+    if (existing) { existing.remove(); return; }
+    if (!list || !list.length) {
+      alert('No scenes saved yet.'); return;
+    }
+    const picker = document.createElement('div');
+    picker.id = 'pm-slot-picker';
+    picker.className = 'ch-slot-picker';
+
+    const title = document.createElement('div');
+    title.className = 'ch-slot-picker-title';
+    title.textContent = 'Assign to Slot ' + slotN;
+    picker.appendChild(title);
+
+    const clearOpt = document.createElement('div');
+    clearOpt.className = 'ch-slot-picker-item ch-slot-picker-item--clear';
+    clearOpt.textContent = '— Clear slot —';
+    clearOpt.addEventListener('click', async () => {
+      picker.remove();
+      const sm = window.storyManager;
+      if (sm) { await sm.clearSlot(slotN); this._pmRefresh(); }
+    });
+    picker.appendChild(clearOpt);
+
+    list.forEach(meta => {
+      const item = document.createElement('div');
+      item.className = 'ch-slot-picker-item';
+      item.textContent = meta.name;
+      item.addEventListener('click', async () => {
+        picker.remove();
+        const sm = window.storyManager;
+        if (sm) { await sm.assignSlot(slotN, meta.id, meta.name); this._pmRefresh(); this._refreshSlotIndicators(); }
+      });
+      picker.appendChild(item);
+    });
+
+    document.body.appendChild(picker);
+    if (triggerBtn) {
+      const r = triggerBtn.getBoundingClientRect();
+      let left = r.right - 200; if (left < 4) left = 4;
+      let top  = r.bottom + 2;
+      if (top + 220 > window.innerHeight) top = r.top - 220;
+      picker.style.top  = top + 'px';
+      picker.style.left = left + 'px';
+    }
+    setTimeout(() => {
+      document.addEventListener('mousedown', function outside(e) {
+        if (!picker.contains(e.target)) { picker.remove(); document.removeEventListener('mousedown', outside); }
+      });
+    }, 100);
+  }
+
+  _pmShowSaveModal(existingMeta) {
+    const existingModal = document.getElementById('pm-save-modal');
+    if (existingModal) { existingModal.remove(); return; }
+
+    const modal = document.createElement('div');
+    modal.id = 'pm-save-modal';
+    modal.className = 'sm-save-modal';
+    modal.innerHTML =
+      '<div class="sm-save-title">' + (existingMeta ? 'Save As Copy' : 'New Scene Name') + '</div>' +
+      '<input id="pm-save-name" class="sm-save-input" placeholder="Scene name…" autocomplete="off" value="' +
+        (existingMeta ? existingMeta.name + ' copy' : '') + '">' +
+      '<div class="sm-save-btns">' +
+        '<button id="pm-save-modal-cancel" class="sm-save-btn sm-save-btn--cancel">Cancel</button>' +
+        '<button id="pm-save-modal-ok"     class="sm-save-btn sm-save-btn--ok">Save</button>' +
+      '</div>';
+
+    const saveBtn = document.getElementById('pm-save-btn');
+    if (saveBtn) {
+      const rect = saveBtn.getBoundingClientRect();
+      modal.style.top  = (rect.bottom + 4) + 'px';
+      modal.style.left = rect.left + 'px';
+    }
+    document.body.appendChild(modal);
+    modal.querySelector('#pm-save-name').focus();
+    modal.querySelector('#pm-save-name').select();
+
+    const doSave = async () => {
+      const name = (modal.querySelector('#pm-save-name').value || '').trim();
+      if (!name) { modal.querySelector('#pm-save-name').focus(); return; }
+      modal.remove();
+      const sm = window.storyManager;
+      if (!sm) return;
+      const btn = document.getElementById('pm-save-btn');
+      if (btn) btn.textContent = 'Saving…';
+      const story = await sm.captureState(name);
+      if (btn) btn.textContent = 'Save as New Scene…';
+      if (story) {
+        this._pmClearEditing();
+        this._pmRefresh();
+        if (window.countryHighlight?._populateStories) window.countryHighlight._populateStories();
+        sm.clearDraft();
+        this._pmRenderDraftMarkers();
+        this._pmShowResetPrompt(name);
+      }
+    };
+
+    modal.querySelector('#pm-save-modal-cancel').addEventListener('click', () => modal.remove());
+    modal.querySelector('#pm-save-modal-ok').addEventListener('click', doSave);
+    modal.querySelector('#pm-save-name').addEventListener('keydown', e => {
+      if (e.key === 'Enter') doSave();
+      if (e.key === 'Escape') modal.remove();
+    });
+    setTimeout(() => {
+      document.addEventListener('mousedown', function outside(e) {
+        if (!modal.contains(e.target)) { modal.remove(); document.removeEventListener('mousedown', outside); }
+      });
+    }, 100);
+  }
+
+  _pmShowResetPrompt(sceneName) {
+    const existing = document.getElementById('pm-reset-prompt');
+    if (existing) existing.remove();
+
+    const prompt = document.createElement('div');
+    prompt.id = 'pm-reset-prompt';
+    prompt.className = 'pm-reset-prompt';
+    prompt.innerHTML =
+      '<div class="pm-reset-msg">✓ <strong>' + (sceneName || 'Scene') + '</strong> saved.</div>' +
+      '<div class="pm-reset-msg pm-reset-sub">Reset to base map now? (So the next preset does not carry over fills, labels, or markers.)</div>' +
+      '<div class="pm-reset-btns">' +
+        '<button id="pm-reset-yes" class="pm-reset-btn pm-reset-btn--yes">Reset to base map</button>' +
+        '<button id="pm-reset-no"  class="pm-reset-btn pm-reset-btn--no">Keep current view</button>' +
+      '</div>';
+
+    // Position in bottom-right of map
+    const mapEl = document.getElementById('map');
+    if (mapEl) {
+      const r = mapEl.getBoundingClientRect();
+      prompt.style.bottom = (window.innerHeight - r.bottom + 12) + 'px';
+      prompt.style.right  = (window.innerWidth  - r.right  + 12) + 'px';
+    }
+    document.body.appendChild(prompt);
+
+    const close = () => prompt.remove();
+    prompt.querySelector('#pm-reset-yes').addEventListener('click', () => {
+      close();
+      this._resetToBaseMap();
+    });
+    prompt.querySelector('#pm-reset-no').addEventListener('click', close);
+    setTimeout(close, 15000);   // auto-dismiss after 15s
+  }
+
+  _resetToBaseMap() {
+    // Clear fills
+    if (window.countryHighlight?.clearAll) window.countryHighlight.clearAll();
+    // Clear story markers
+    if (window.storyManager?.clearStory) window.storyManager.clearStory();
+    // Clear draft markers
+    if (window.storyManager?.clearDraft) window.storyManager.clearDraft();
+    // Clear labels
+    const mc = window.mapCore || window.app?.mapCore;
+    if (mc) {
+      mc.setShowCountryLabels && mc.setShowCountryLabels(false);
+      mc.setShowCapitals      && mc.setShowCapitals(false);
+      mc.toggleOtherCities    && mc.toggleOtherCities(false);
+      mc.setVisibleCountryNames  && mc.setVisibleCountryNames(null);
+      mc.setVisibleCityNames     && mc.setVisibleCityNames(null);
+      mc.setVisibleCountryRegions && mc.setVisibleCountryRegions(null);
+    }
+    if (this._setCountryPicks) this._setCountryPicks([]);
+    if (this._setCityPicks)    this._setCityPicks([]);
+    // Reset label checkboxes in the label panel
+    ['lcp-show-country','lcp-show-capitals','lcp-show-cities'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = false;
+    });
+    this._pmRenderDraftMarkers();
+    this._refreshSlotIndicators(null);
+  }
+
+  initializePoiBtn() {
+    const btn = document.getElementById('poi-btn');
+    if (!btn) return;
+
+    const PALETTE = ['#E53935','#1565C0','#2E7D32','#E65100','#6A1B9A','#01579B','#558B2F','#AD1457'];
+
+    // SVG icon paths (Material Design 24x24 viewbox) keyed by POI type name.
+    const TYPE_ICONS = {
+      airport:    '<path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>',
+      hospital:   '<path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10h-4v4h-2v-4H7v-2h4V7h2v4h4v2z"/>',
+      base:       '<path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/>',
+      military:   '<path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/>',
+      port:       '<path d="M12 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm8 16H4v-1l8-4 8 4v1zm-8-6l-7 3.5v.5h14v-.5L12 12zm1-5V5h-2v2H9v2h2v1h2V9h2V7h-2z"/>',
+      checkpoint: '<path d="M11.5 1L2 6v2h19V6l-9.5-5zm6 8h-2v5h2v-5zm-6 0h-2v5h2v-5zm-6 0h-2v5h2v-5zM2 19v2h19v-2H2zm19-2H2v-1.5h19V17z"/>',
+      crossing:   '<path d="M11.5 1L2 6v2h19V6l-9.5-5zm6 8h-2v5h2v-5zm-6 0h-2v5h2v-5zm-6 0h-2v5h2v-5zM2 19v2h19v-2H2zm19-2H2v-1.5h19V17z"/>',
+      fire:       '<path d="M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z"/>',
+      target:     '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm0-12.5c-2.49 0-4.5 2.01-4.5 4.5s2.01 4.5 4.5 4.5 4.5-2.01 4.5-4.5-2.01-4.5-4.5-4.5zm0 5.5c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"/>',
+      location:   '<path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/>',
+      building:   '<path d="M17 11V3H7v4H3v14h8v-4h2v4h8V11h-4zM7 19H5v-2h2v2zm0-4H5v-2h2v2zm0-4H5v-2h2v2zm4 4H9v-2h2v2zm0-4H9v-2h2v2zm0-4H9V5h2v2zm4 8h-2v-2h2v2zm0-4h-2v-2h2v2zm0-4h-2V5h2v2zm4 8h-2v-2h2v2zm0-4h-2v-2h2v2z"/>',
+      refugee:    '<path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>',
+      camp:       '<path d="M12 3L2 12h3v8h6v-5h2v5h6v-8h3L12 3z"/>',
+      explosion:  '<path d="M7 2v11h3v9l7-12h-4l4-8z"/>',
+    };
+
+    // Custom icon index: name (lowercase stem) → full URL from assets/pois/icons/
+    // Populated by _loadPoiIconIndex() before markers are built.
+    let _customIconIndex = {};  // e.g. { hospital: '/assets/pois/icons/hospital.svg' }
+
+    // Fetch the list of files in assets/pois/icons/ from the server once.
+    const _loadPoiIconIndex = () =>
+      fetch('/api/poi-icons')
+        .then(r => r.json())
+        .then(list => {
+          _customIconIndex = {};
+          list.forEach(({ name, url }) => { _customIconIndex[name.toLowerCase()] = url; });
+        })
+        .catch(() => {});  // non-fatal — fall back to built-in SVGs
+
+    // Build the HTML for a POI marker dot.
+    // Resolution order:
+    //  1. loc.icon is a full URL (http/https or absolute /) → use as <img>
+    //  2. loc.icon name matches a file in assets/pois/icons/  → use as <img>
+    //  3. loc.type  name matches a file in assets/pois/icons/ → use as <img>
+    //  4. loc.icon name matches a built-in TYPE_ICONS SVG     → inline SVG
+    //  5. loc.type  name matches a built-in TYPE_ICONS SVG    → inline SVG
+    //  6. loc.icon is an emoji (short, no match above)        → emoji badge
+    //  7. Fallback: plain colored circle
+    const _buildPoiDot = (loc, storyColor) => {
+      const dotColor  = loc.color || storyColor;
+      const iconName  = (loc.icon  || '').toLowerCase();
+      const typeName  = (loc.type  || '').toLowerCase();
+
+      // 1. Absolute / external URL
+      if (loc.icon && (loc.icon.startsWith('http') || loc.icon.startsWith('/'))) {
+        return _imgDot(loc.icon, dotColor);
+      }
+      // 2. Custom file matching icon name
+      if (iconName && _customIconIndex[iconName]) {
+        return _imgDot(_customIconIndex[iconName], dotColor);
+      }
+      // 3. Custom file matching type name
+      if (typeName && _customIconIndex[typeName]) {
+        return _imgDot(_customIconIndex[typeName], dotColor);
+      }
+      // 4 & 5. Built-in SVG
+      const svgPath = TYPE_ICONS[iconName] || TYPE_ICONS[typeName] || null;
+      if (svgPath) {
+        return '<div class="poi-dot" style="background:' + dotColor + '">' +
+          '<svg viewBox="0 0 24 24" width="11" height="11" fill="#fff">' +
+          svgPath + '</svg></div>';
+      }
+      // 6. Emoji badge (≤2 grapheme clusters, not a type key)
+      if (loc.icon && [...loc.icon].length <= 2) {
+        return '<div class="poi-dot poi-dot--emoji" style="border-color:' + dotColor + '">' +
+          loc.icon + '</div>';
+      }
+      // 7. Default: plain circle
+      return '<div class="poi-dot poi-dot--plain" style="background:' + dotColor + '"></div>';
+    };
+
+    const _imgDot = (src, dotColor) =>
+      '<div class="poi-dot poi-dot--img" style="border-color:' + dotColor + '">' +
+      '<img src="' + src + '" width="16" height="16" style="object-fit:contain">' +
+      '</div>';
+
+    // Map of filename → Leaflet layerGroup so checkboxes can show/hide
+    const _poiGroups = {};
+
+    const _addMarkersForStory = (filename, locations, color, map, addToMap = false) => {
+      if (_poiGroups[filename]) return; // already added
+      const group = addToMap ? L.layerGroup().addTo(map) : L.layerGroup();
+      _poiGroups[filename] = group;
+      locations.forEach(loc => {
+        if (typeof loc.lat !== 'number' || typeof loc.lng !== 'number') return;
+        const dotHtml = _buildPoiDot(loc, color);
+        const icon = L.divIcon({
+          className:  'poi-marker-icon',
+          html:        dotHtml,
+          iconSize:   [20, 20],
+          iconAnchor: [10, 10]
+        });
+        const marker = L.marker([loc.lat, loc.lng], { icon });
+        const typeLabel = loc.type ? loc.type.charAt(0).toUpperCase() + loc.type.slice(1) : '';
+        const popupHtml = '<strong>' + (loc.name || '') + '</strong>' +
+          (typeLabel       ? '<br><em style="opacity:0.7">' + typeLabel + '</em>' : '') +
+          (loc.description ? '<br>' + loc.description                              : '');
+        marker.bindPopup(popupHtml, { maxWidth: 220, className: 'poi-popup' });
+        group.addLayer(marker);
+      });
+    };
+
+    const loadPanelData = () => {
+      const storiesEl = document.getElementById('poi-stories');
+      const typesEl   = document.getElementById('poi-types');
+      if (!storiesEl) return;
+
+      // Skip if already populated
+      if (!storiesEl.querySelector('.poi-loading')) return;
+
+      const map = this.mapCore && this.mapCore.getMap();
+
+      _loadPoiIconIndex().then(() => {
+        return fetch('/api/pois')
+          .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+          .then(list => {
+            if (!list || list.length === 0) {
+              storiesEl.innerHTML = '<div class="poi-loading">No POI files in assets/pois/</div>';
+              return;
+            }
+
+            // Fetch all story files in parallel
+            return Promise.all(list.map((item, i) =>
+              fetch('/api/pois/' + item.filename)
+                .then(r => r.json())
+                .then(data => ({ item, data, color: PALETTE[i % PALETTE.length] }))
+                .catch(() => null)
+            ));
+          })
+          .then(results => {
+            if (!results) return;
+            storiesEl.innerHTML = '';
+            results.filter(Boolean).forEach(({ item, data, color }) => {
+              // Pre-build the layer group (not on map yet — user must tick the checkbox)
+              if (map && Array.isArray(data.locations)) {
+                _addMarkersForStory(item.filename, data.locations, color, map, false);
+              }
+              // Render panel row — unchecked by default
+              const row = document.createElement('label');
+              row.className = 'poi-story-row';
+              const cb = document.createElement('input');
+              cb.type    = 'checkbox';
+              cb.checked = false;
+              cb.addEventListener('change', () => {
+                const grp = _poiGroups[item.filename];
+                if (!grp || !map) return;
+                if (cb.checked) { map.addLayer(grp); } else { map.removeLayer(grp); }
+              });
+              row.appendChild(cb);
+              row.insertAdjacentHTML('beforeend',
+                '<span class="poi-story-dot" style="background:' + color + '"></span>' +
+                '<span class="poi-story-name">' + (item.story || item.filename) + '</span>' +
+                '<span class="poi-count">' + (item.count || 0) + '</span>');
+              storiesEl.appendChild(row);
+            });
+            if (typesEl) typesEl.innerHTML = '';
+          })
+          .catch(e => {
+            storiesEl.innerHTML = '<div class="poi-loading">Error: ' + e.message + '</div>';
+          });
+      });
+    };
+
+    const toggle = () => {
+      const p = document.getElementById('poi-panel');
+      if (!p) return;
+      const isOpen = p.classList.toggle('poi-panel--open');
+      btn.classList.toggle('poi-active', isOpen);
+      if (isOpen) {
+        this.updatePoiPanelPosition();
+        loadPanelData();
+        const lcPanel = document.getElementById('label-colors-panel');
+        const lcBtn   = document.getElementById('label-colors-btn');
+        lcPanel && lcPanel.classList.remove('lcp-open');
+        lcBtn   && lcBtn.classList.remove('lcp-active');
+        const msPanel = document.getElementById('ch-panel');
+        const msBtn   = document.getElementById('map-style-btn');
+        msPanel && msPanel.classList.remove('ch-panel--open');
+        msBtn   && msBtn.classList.remove('ms-active');
+      }
+    };
+
+    // Touch: fire on touchend so it works on tablets/touchscreens
+    let _poiTouchMoved = false;
+    btn.addEventListener('touchstart', () => { _poiTouchMoved = false; }, { passive: true });
+    btn.addEventListener('touchmove',  () => { _poiTouchMoved = true;  }, { passive: true });
+    btn.addEventListener('touchend', (e) => {
+      if (_poiTouchMoved) return;
+      e.preventDefault();
+      toggle();
+    });
+
+    // Mouse / desktop click
+    btn.addEventListener('click', toggle);
+
+    // Wire up close + reload buttons on the static panel
+    const p = document.getElementById('poi-panel');
+    if (p) {
+      const closeBtn = p.querySelector('#poi-close');
+      closeBtn && closeBtn.addEventListener('click', () => {
+        p.classList.remove('poi-panel--open');
+        btn.classList.remove('poi-active');
+      });
+      const reloadBtn = p.querySelector('#poi-reload');
+      reloadBtn && reloadBtn.addEventListener('click', () => {
+        const s = document.getElementById('poi-stories');
+        const t = document.getElementById('poi-types');
+        if (s) s.innerHTML = '<div class="poi-loading">Loading…</div>';
+        if (t) t.innerHTML = '';
+        loadPanelData();
+      });
+    }
+  }
+
+  updatePoiPanelPosition() {
+    const panel      = document.getElementById('poi-panel');
+    const debugPanel = document.getElementById('debug-panel');
+    if (!panel) return;
+
+    const margin = 10;
+
+    if (debugPanel && debugPanel.style.display !== 'none') {
+      const r = debugPanel.getBoundingClientRect();
+      const left = r.right + margin;
+      const top  = Math.max(10, r.top + 40); // nudge slightly below Debug header
+      panel.style.left  = left + 'px';
+      panel.style.right = '';
+      panel.style.top   = top + 'px';
+    } else {
+      // Fallback: right edge of screen
+      const top  = 60;
+      panel.style.right = margin + 'px';
+      panel.style.left  = '';
+      panel.style.top   = top + 'px';
+    }
+  }
+
+  // Position Map Style panel relative to the Debug panel (to its right)
+  updateMapStylePanelPosition() {
+    const panel      = document.getElementById('ch-panel');
+    const debugPanel = document.getElementById('debug-panel');
+    if (!panel) return;
+
+    const margin = 10;
+
+    if (debugPanel && debugPanel.style.display !== 'none') {
+      const r = debugPanel.getBoundingClientRect();
+      const left = r.right + margin;
+      const top  = Math.max(10, r.top);
+      panel.style.left  = left + 'px';
+      panel.style.right = '';
+      panel.style.top   = top + 'px';
+    } else {
+      // Fallback: right edge of screen
+      const top  = 60;
+      panel.style.right = margin + 'px';
+      panel.style.left  = '';
+      panel.style.top   = top + 'px';
+    }
+  }
+
+  initializeLabelColorPicker() {
+    // Always start with a clean base map — clear any label state saved from previous sessions.
+    // Presets are the only thing that should apply label visibility.
+    ['touch_show_country','touch_show_capitals','touch_show_cities',
+     'touch_label_regions','touch_country_picks','touch_city_picks'].forEach(k => {
+      try { localStorage.removeItem(k); } catch (_) {}
+    });
+
+    const LS_KEY         = 'touch_label_colors';
+    const LS_REGIONS_KEY = 'touch_label_regions';
+
+    const defaults = {
+      country: window.TOUCH_CONFIG?.mapLabels?.countryColor    ?? '#ffffff',
+      capital: window.TOUCH_CONFIG?.mapLabels?.capitalColor    ?? '#ffffff',
+      dot:     window.TOUCH_CONFIG?.mapLabels?.capitalDotColor ?? '#ffe066'
+    };
+
+    // ── Colour picker ──────────────────────────────────────────────────────
+    let saved = defaults;
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) saved = { ...defaults, ...JSON.parse(raw) };
+    } catch (_) {}
+
+    const applyColors = ({ country, capital, dot }) => {
+      const root = document.documentElement;
+      root.style.setProperty('--label-country-color',     country);
+      root.style.setProperty('--label-capital-color',     capital);
+      root.style.setProperty('--label-capital-dot-color', dot);
+    };
+    applyColors(saved);
+
+    const inp = {
+      country: document.getElementById('lcp-country'),
+      capital: document.getElementById('lcp-capital'),
+      dot:     document.getElementById('lcp-dot')
+    };
+    if (!inp.country) return;
+
+    inp.country.value = saved.country;
+    inp.capital.value = saved.capital;
+    inp.dot.value     = saved.dot;
+
+    const saveColors = () => {
+      const current = { country: inp.country.value, capital: inp.capital.value, dot: inp.dot.value };
+      applyColors(current);
+      try { localStorage.setItem(LS_KEY, JSON.stringify(current)); } catch (_) {}
+    };
+    inp.country.addEventListener('input', saveColors);
+    inp.capital.addEventListener('input', saveColors);
+    inp.dot.addEventListener('input', saveColors);
+
+    // ── Country label pill colour ──────────────────────────────────────────
+    const LS_PILL = 'touch_country_pill_color';
+    const pillInp = document.getElementById('lcp-country-pill');
+
+    const hexToRgba = (hex, alpha) => {
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+    };
+
+    const applyPillColor = (hex) => {
+      document.documentElement.style.setProperty('--country-label-bg', hexToRgba(hex, 0.82));
+      if (pillInp) pillInp.value = hex;
+    };
+
+    const savedPill = localStorage.getItem(LS_PILL);
+    applyPillColor(savedPill || '#000000');
+
+    if (pillInp) {
+      pillInp.addEventListener('input', () => {
+        applyPillColor(pillInp.value);
+        try { localStorage.setItem(LS_PILL, pillInp.value); } catch (_) {}
+      });
+    }
+
+    // ── Country label size slider ──────────────────────────────────────────
+    const LS_LABEL_SIZE    = 'touch_country_label_size';
+    const sizeSlider       = document.getElementById('lcp-country-size');
+    const sizeVal          = document.getElementById('lcp-country-size-val');
+
+    const applyLabelSize = (px) => {
+      document.documentElement.style.setProperty('--country-label-size', px + 'px');
+      if (sizeSlider) sizeSlider.value    = px;
+      if (sizeVal)    sizeVal.textContent = px + 'px';
+    };
+    // Restore saved size
+    const savedSize = parseInt(localStorage.getItem(LS_LABEL_SIZE), 10);
+    applyLabelSize((savedSize >= 9 && savedSize <= 24) ? savedSize : 11);
+
+    if (sizeSlider) {
+      sizeSlider.addEventListener('input', () => {
+        const px = parseInt(sizeSlider.value, 10);
+        applyLabelSize(px);
+        try { localStorage.setItem(LS_LABEL_SIZE, px); } catch (_) {}
+      });
+    }
+
+    // ── Region checkboxes ──────────────────────────────────────────────────
+    const LABEL_REGIONS = [
+      { id: 'gulf',     label: 'Gulf' },
+      { id: 'mideast',  label: 'Middle East' },
+      { id: 'nafr',     label: 'North Africa' },
+      { id: 'africa',   label: 'Africa' },
+      { id: 'europe',   label: 'Europe' },
+      { id: 'casia',    label: 'Central Asia' },
+      { id: 'sasia',    label: 'South Asia' },
+      { id: 'easia',    label: 'East & SE Asia' },
+      { id: 'namerica', label: 'North America' },
+      { id: 'lamerica', label: 'Latin America' },
+      { id: 'oceania',  label: 'Oceania' },
+    ];
+
+    // Load saved region state (default: all checked)
+    let savedRegions;
+    try {
+      const raw = localStorage.getItem(LS_REGIONS_KEY);
+      savedRegions = raw ? new Set(JSON.parse(raw)) : null; // null = all on
+    } catch (_) { savedRegions = null; }
+
+    const grid = document.getElementById('lcp-regions-grid');
+    if (grid) {
+      grid.innerHTML = LABEL_REGIONS.map(r => `
+        <label>
+          <input type="checkbox" class="lcr-cb" data-rid="${r.id}"
+            ${!savedRegions || savedRegions.has(r.id) ? 'checked' : ''}>
+          ${r.label}
+        </label>`).join('');
+
+      const applyRegions = () => {
+        const checked = [...grid.querySelectorAll('.lcr-cb:checked')].map(cb => cb.dataset.rid);
+        // If all are checked treat as "show all" (null), otherwise pass list
+        const allChecked = checked.length === LABEL_REGIONS.length;
+        const regionIds  = allChecked ? null : checked;
+        try { localStorage.setItem(LS_REGIONS_KEY, JSON.stringify(checked)); } catch (_) {}
+        const mc = window.app?.mapCore || window.mapCore;
+        if (mc && mc.setVisibleCountryRegions) mc.setVisibleCountryRegions(regionIds);
+      };
+
+      grid.addEventListener('change', applyRegions);
+      // Don't apply saved regions on load — base map starts clean.
+      // Presets restore region visibility via _applyLabels.
+    }
+
+    // ── Label type toggles (Country Names / Capitals / Other Cities) ─────────
+    const getMapCore = () => (window.app?.mapCore || window.mapCore);
+
+    const typeMap = [
+      { id: 'lcp-show-country',  lsKey: 'touch_show_country',  default: false, fn: (mc, v) => mc.setShowCountryLabels && mc.setShowCountryLabels(v) },
+      { id: 'lcp-show-capitals', lsKey: 'touch_show_capitals', default: false, fn: (mc, v) => mc.setShowCapitals     && mc.setShowCapitals(v)      },
+      { id: 'lcp-show-cities',   lsKey: 'touch_show_cities',   default: false, fn: (mc, v) => mc.toggleOtherCities  && mc.toggleOtherCities(v)    },
+    ];
+
+    typeMap.forEach(({ id, lsKey, default: def, fn }) => {
+      const cb = document.getElementById(id);
+      if (!cb) return;
+      // Load saved state
+      try {
+        const saved = localStorage.getItem(lsKey);
+        cb.checked = saved !== null ? saved === 'true' : def;
+      } catch (_) { cb.checked = def; }
+      // Apply on load: always start clean (false) regardless of saved state.
+      // Presets restore label state via applyStory → _applyLabels.
+      setTimeout(() => { const mc = getMapCore(); if (mc) fn(mc, false); cb.checked = false; }, 100);
+      cb.addEventListener('change', () => {
+        const mc = getMapCore();
+        if (mc) fn(mc, cb.checked);
+        try { localStorage.setItem(lsKey, cb.checked); } catch (_) {}
+      });
+    });
+
+    // ── Country picker ─────────────────────────────────────────────────────
+    const LS_CNTRY_KEY  = 'touch_country_picks';
+    const searchEl      = document.getElementById('lcp-cntry-search');
+    const suggestEl     = document.getElementById('lcp-cntry-suggestions');
+    const chipsEl       = document.getElementById('lcp-cntry-chips');
+
+    // Set of currently selected country names
+    let selectedCountries = new Set();
+    try {
+      const raw = localStorage.getItem(LS_CNTRY_KEY);
+      if (raw) selectedCountries = new Set(JSON.parse(raw));
+    } catch (_) {}
+
+    const applyCountryFilter = () => {
+      const mc = getMapCore();
+      if (mc && mc.setVisibleCountryNames) {
+        mc.setVisibleCountryNames(selectedCountries.size ? new Set(selectedCountries) : null);
+      }
+      try { localStorage.setItem(LS_CNTRY_KEY, JSON.stringify([...selectedCountries])); } catch (_) {}
+    };
+
+    const renderChips = () => {
+      if (!chipsEl) return;
+      chipsEl.innerHTML = '';
+      selectedCountries.forEach(name => {
+        const chip = document.createElement('span');
+        chip.className = 'lcp-chip';
+        chip.innerHTML = name + '<button class="lcp-chip-x" aria-label="Remove">&#x2715;</button>';
+        chip.querySelector('.lcp-chip-x').addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectedCountries.delete(name);
+          renderChips();
+          applyCountryFilter();
+        });
+        chipsEl.appendChild(chip);
+      });
+    };
+
+    const addCountry = (name) => {
+      selectedCountries.add(name);
+      renderChips();
+      applyCountryFilter();
+      if (searchEl) { searchEl.value = ''; }
+      if (suggestEl) { suggestEl.innerHTML = ''; suggestEl.style.display = 'none'; }
+    };
+
+    const showSuggestions = (query) => {
+      if (!suggestEl) return;
+      const mc = getMapCore();
+      const names = mc && mc.getCountryNames ? mc.getCountryNames() : [];
+      const q = query.trim().toLowerCase();
+      if (!q) { suggestEl.innerHTML = ''; suggestEl.style.display = 'none'; return; }
+      const matches = names.filter(n => n.toLowerCase().includes(q) && !selectedCountries.has(n)).slice(0, 8);
+      if (!matches.length) { suggestEl.innerHTML = ''; suggestEl.style.display = 'none'; return; }
+      suggestEl.innerHTML = '';
+      matches.forEach(name => {
+        const item = document.createElement('div');
+        item.className = 'lcp-suggest-item';
+        item.textContent = name;
+        item.addEventListener('mousedown', (e) => { e.preventDefault(); addCountry(name); });
+        suggestEl.appendChild(item);
+      });
+      suggestEl.style.display = 'block';
+    };
+
+    if (searchEl) {
+      searchEl.addEventListener('input', () => showSuggestions(searchEl.value));
+      searchEl.addEventListener('blur',  () => setTimeout(() => { if (suggestEl) { suggestEl.innerHTML = ''; suggestEl.style.display = 'none'; } }, 150));
+      searchEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { searchEl.value = ''; suggestEl && (suggestEl.style.display = 'none'); }
+      });
+    }
+
+    // Start clean — no country picks on load. Presets restore via _setCountryPicks.
+    selectedCountries.clear();
+    renderChips();
+    // applyCountryFilter(); — intentionally skipped on load
+
+    // ── City picker ────────────────────────────────────────────────────────
+    const LS_CITY_KEY   = 'touch_city_picks';
+    const citySearchEl  = document.getElementById('lcp-city-search');
+    const citySuggestEl = document.getElementById('lcp-city-suggestions');
+    const cityChipsEl   = document.getElementById('lcp-city-chips');
+
+    let selectedCities = new Set();
+    try {
+      const raw = localStorage.getItem(LS_CITY_KEY);
+      if (raw) selectedCities = new Set(JSON.parse(raw));
+    } catch (_) {}
+
+    const applyCityFilter = () => {
+      const mc = getMapCore();
+      if (mc && mc.setVisibleCityNames) {
+        mc.setVisibleCityNames(selectedCities.size ? new Set(selectedCities) : null);
+      }
+      try { localStorage.setItem(LS_CITY_KEY, JSON.stringify([...selectedCities])); } catch (_) {}
+    };
+
+    const renderCityChips = () => {
+      if (!cityChipsEl) return;
+      cityChipsEl.innerHTML = '';
+      selectedCities.forEach(name => {
+        const chip = document.createElement('span');
+        chip.className = 'lcp-chip';
+        chip.innerHTML = name + '<button class="lcp-chip-x" aria-label="Remove">&#x2715;</button>';
+        chip.querySelector('.lcp-chip-x').addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectedCities.delete(name);
+          renderCityChips();
+          applyCityFilter();
+        });
+        cityChipsEl.appendChild(chip);
+      });
+    };
+
+    const addCity = (name) => {
+      selectedCities.add(name);
+      renderCityChips();
+      applyCityFilter();
+      if (citySearchEl) { citySearchEl.value = ''; }
+      if (citySuggestEl) { citySuggestEl.innerHTML = ''; citySuggestEl.style.display = 'none'; }
+    };
+
+    const showCitySuggestions = (query) => {
+      if (!citySuggestEl) return;
+      const mc = getMapCore();
+      const names = mc && mc.getCityNames ? mc.getCityNames() : [];
+      const q = query.trim().toLowerCase();
+      if (!q) { citySuggestEl.innerHTML = ''; citySuggestEl.style.display = 'none'; return; }
+      const matches = names.filter(n => n.toLowerCase().includes(q) && !selectedCities.has(n)).slice(0, 10);
+      if (!matches.length) { citySuggestEl.innerHTML = ''; citySuggestEl.style.display = 'none'; return; }
+      citySuggestEl.innerHTML = '';
+      matches.forEach(name => {
+        const item = document.createElement('div');
+        item.className = 'lcp-suggest-item';
+        item.textContent = name;
+        item.addEventListener('mousedown', (e) => { e.preventDefault(); addCity(name); });
+        citySuggestEl.appendChild(item);
+      });
+      citySuggestEl.style.display = 'block';
+    };
+
+    if (citySearchEl) {
+      citySearchEl.addEventListener('input',   () => showCitySuggestions(citySearchEl.value));
+      citySearchEl.addEventListener('blur',    () => setTimeout(() => { if (citySuggestEl) { citySuggestEl.innerHTML = ''; citySuggestEl.style.display = 'none'; } }, 150));
+      citySearchEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { citySearchEl.value = ''; citySuggestEl && (citySuggestEl.style.display = 'none'); }
+      });
+    }
+
+    // Expose helpers for preset save/restore
+    this._getCityPicks    = () => new Set(selectedCities);
+    this._setCityPicks    = (names) => {
+      selectedCities = new Set(names || []);
+      renderCityChips();
+      applyCityFilter();
+      try { localStorage.setItem(LS_CITY_KEY, JSON.stringify([...selectedCities])); } catch (_) {}
+    };
+    // Also expose country picks helpers
+    this._getCountryPicks = () => new Set(selectedCountries);
+    this._setCountryPicks = (names) => {
+      selectedCountries = new Set(names || []);
+      renderChips();
+      applyCountryFilter();
+      try { localStorage.setItem(LS_CNTRY_KEY, JSON.stringify([...selectedCountries])); } catch (_) {}
+    };
+
+    // Start clean — no city picks on load. Presets restore via _setCityPicks.
+    selectedCities.clear();
+    renderCityChips();
+    // applyCityFilter(); — intentionally skipped on load
+
+    // ── Panel open / close ─────────────────────────────────────────────────
+    const btn   = document.getElementById('label-colors-btn');
+    const panel = document.getElementById('label-colors-panel');
+    const close = document.getElementById('label-colors-close');
+    const reset = document.getElementById('lcp-reset');
+
+    btn   && btn.addEventListener('click',   () => {
+      panel.classList.toggle('lcp-open');
+      const nowOpen = panel.classList.contains('lcp-open');
+      btn.classList.toggle('lcp-active', nowOpen);
+      if (nowOpen) {
+        this.updateLabelPanelPosition();
+        // Close other panels
+        const msPanel = document.getElementById('ch-panel');
+        const msBtn   = document.getElementById('map-style-btn');
+        msPanel && msPanel.classList.remove('ch-panel--open');
+        msBtn   && msBtn.classList.remove('ms-active');
+        const poiPanel2 = document.getElementById('poi-panel');
+        const poiBtn2   = document.getElementById('poi-btn');
+        poiPanel2 && poiPanel2.classList.remove('poi-panel--open');
+        poiBtn2   && poiBtn2.classList.remove('poi-active');
+      }
+    });
+    close && close.addEventListener('click', () => { panel.classList.remove('lcp-open'); btn && btn.classList.remove('lcp-active'); });
+
+    reset && reset.addEventListener('click', () => {
+      inp.country.value = defaults.country;
+      inp.capital.value = defaults.capital;
+      inp.dot.value     = defaults.dot;
+      saveColors();
+      // Reset regions
+      grid && grid.querySelectorAll('.lcr-cb').forEach(cb => cb.checked = true);
+      const mc = getMapCore();
+      if (mc && mc.setVisibleCountryRegions) mc.setVisibleCountryRegions(null);
+      try { localStorage.removeItem(LS_REGIONS_KEY); } catch (_) {}
+      // Reset individual country picks
+      selectedCountries.clear();
+      renderChips();
+      applyCountryFilter();
+      try { localStorage.removeItem(LS_CNTRY_KEY); } catch (_) {}
+      // Reset type toggles
+      typeMap.forEach(({ id, lsKey, default: def, fn }) => {
+        const cb = document.getElementById(id);
+        if (cb) cb.checked = def;
+        if (mc) fn(mc, def);
+        try { localStorage.removeItem(lsKey); } catch (_) {}
+      });
+    });
+
+    document.addEventListener('click', e => {
+      if (panel && panel.classList.contains('lcp-open') &&
+          !panel.contains(e.target) && e.target !== btn) {
+        panel.classList.remove('lcp-open');
+      }
+    });
+  }
+
+  setupDraggableToolbar() {
+    const toolbar = document.getElementById('broadcast-toolbar');
+    if (!toolbar) {
+      window.logger.error('system', 'Toolbar element not found!');
+      return;
+    }
+    
+    // Initialize color picker position relative to toolbar
+    this.initializeColorPickerPosition();
+
+    // Initialize flag picker position relative to toolbar
+    this.initializeFlagPickerPosition();
+    
+    // Initialize zoom controls position and events
+    this.initializeZoomControlsPosition();
+    this.initializeZoomControls();
+    
+    // CRITICAL: Re-position zoom controls after DOM fully settles to ensure perfect alignment
+    // The initial positioning may be off by a few pixels during page load due to timing
+    setTimeout(() => {
+      this.updateZoomControlsPosition();
+      window.logger && window.logger.log('🔍 Controls re-positioned after DOM settlement', 'system');
+    }, 200);
+    
+    let dragging = false, startX, startY, origX, origY;
+    let animationId;
+    let touchMoveHandler, touchEndHandler; // Store handlers for removal
+    
+    // Touch events for multitouch displays - optimized for performance
+    this.addTouchEvent(toolbar, 'touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragging = true;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      const rect = toolbar.getBoundingClientRect();
+      origX = rect.left;
+      origY = rect.top;
+      toolbar.style.transition = 'none';
+      toolbar.style.cursor = 'grabbing';
+      // Close label panel on drag
+      document.getElementById('label-colors-panel')?.classList.remove('lcp-open');
+      document.getElementById('label-colors-btn')?.classList.remove('lcp-active');
+      
+      // Only add document listeners when actually dragging (performance optimization)
+      touchMoveHandler = (e) => {
+        if (!dragging || e.touches.length !== 1) return;
+        e.preventDefault();
+        e.stopPropagation();
+        
+        const dx = e.touches[0].clientX - startX;
+        const dy = e.touches[0].clientY - startY;
+        
+        // Use requestAnimationFrame for smooth movement
+        cancelAnimationFrame(animationId);
+        animationId = requestAnimationFrame(() => {
+          // Move toolbar
+          toolbar.style.left = (origX + dx) + 'px';
+          toolbar.style.top = (origY + dy) + 'px';
+          
+          // Move color picker to stay in sync with proper gap
+          const colorPicker = document.getElementById('color-picker');
+          if (colorPicker) this.updateColorPickerPosition(origX + dx, origY + dy);
+
+          // Move flag picker to stay in sync with proper gap
+          const flagPicker = document.getElementById('flag-picker');
+          if (flagPicker) {
+            this.updateFlagPickerPosition(origX + dx, origY + dy);
+          }
+          
+          // Move zoom controls to stay in sync with proper gap
+          const zoomControls = document.getElementById('zoom-controls');
+          if (zoomControls) {
+            this.updateZoomControlsPosition(origX + dx, origY + dy);
+          }
+        });
+      };
+      
+      touchEndHandler = (e) => {
+        if (dragging) {
+          dragging = false;
+          toolbar.style.transition = 'transform 0.1s ease-out';
+          toolbar.style.cursor = 'grab';
+          
+          // Clean up document listeners (performance optimization)
+          if (touchMoveHandler) {
+            document.removeEventListener('touchmove', touchMoveHandler);
+            document.removeEventListener('touchend', touchEndHandler);
+          }
+        }
+      };
+      
+      // Add document listeners only when dragging starts
+      document.addEventListener('touchmove', touchMoveHandler, { passive: false });
+      document.addEventListener('touchend', touchEndHandler, { passive: false });
+    });
+    
+    // Fallback mouse events (for development)
+    toolbar.addEventListener('mousedown', (e) => {
+      if (e.target.closest('button, input, select, a, label')) return;
+      e.preventDefault();
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      const rect = toolbar.getBoundingClientRect();
+      origX = rect.left;
+      origY = rect.top;
+      toolbar.style.transition = 'none';
+      toolbar.style.cursor = 'grabbing';
+    });
+    
+    document.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      let dx = e.clientX - startX;
+      let dy = e.clientY - startY;
+      
+      // Use requestAnimationFrame for smooth movement
+      cancelAnimationFrame(animationId);
+      animationId = requestAnimationFrame(() => {
+        // Move toolbar
+        toolbar.style.left = (origX + dx) + 'px';
+        toolbar.style.top = (origY + dy) + 'px';
+        
+        // Move color picker to stay in sync with proper gap
+        const colorPicker = document.getElementById('color-picker');
+        if (colorPicker) this.updateColorPickerPosition(origX + dx, origY + dy);
+
+        // Move flag picker to stay in sync with proper gap
+        const flagPicker = document.getElementById('flag-picker');
+        if (flagPicker) {
+          this.updateFlagPickerPosition(origX + dx, origY + dy);
+        }
+        
+        // Move zoom controls to stay in sync with proper gap
+        const zoomControls = document.getElementById('zoom-controls');
+        if (zoomControls) {
+          this.updateZoomControlsPosition(origX + dx, origY + dy);
+        }
+      });
+    });
+    
+    document.addEventListener('mouseup', () => {
+      if (dragging) {
+        dragging = false;
+        toolbar.style.transition = 'transform 0.1s ease-out';
+        toolbar.style.cursor = 'grab';
+      }
+    });
+    
+    // Set initial cursor style
+    toolbar.style.cursor = 'grab';
+  }
+
+  clearAll() {
+    // Check if media is open - if so, only clear media drawings (NOT animations)
+    if (window.simpleMediaOverlay && window.simpleMediaOverlay.isVisible) {
+      // Store current active media button before clearing
+      const currentActiveMedia = window.currentActiveMediaButton;
+      
+      // ONLY clear media drawings when media is visible - preserve animations
+      window.simpleMediaOverlay.clearDrawing();
+      // Keep drawing tool active when media is displayed
+      if (this.telestrationTools) {
+        this.telestrationTools.setTool('draw');
+      }
+      
+      // Restore active media button state after tool change
+      if (currentActiveMedia) {
+        currentActiveMedia.classList.add('active');
+        window.currentActiveMediaButton = currentActiveMedia;
+      }
+    } else {
+      // Clear both telestration drawings AND animation triangles when media is NOT open
+      if (this.animationSystem) {
+        this.animationSystem.clearAnimations();
+        // Also clear debug waypoints
+        this.animationSystem.clearAllDebugWaypoints();
+      }
+      
+      // Clear map drawings
+      if (this.mapCore) {
+        this.mapCore.clearAllDrawings();
+      }
+      // Reset tool to navigate only when not on media
+      if (this.telestrationTools) {
+        this.telestrationTools.setTool('navigate');
+      }
+      
+      // CRITICAL: Also deactivate animation system when clearing
+      if (this.animationSystem) {
+        window.logger && window.logger.log('🧹 DEBUG: Deactivating animation system after clear', 'system');
+        this.animationSystem.setAnimationType(null);
+      }
+    }
+  }
+
+  // Separate method for clearing animations - only call this when specifically needed
+  clearAnimations() {
+    if (this.animationSystem) {
+      this.animationSystem.clearAnimations();
+    }
+  }
+
+  undoLast() {
+    const timestamp = Date.now();
+    window.logger && window.logger.log(`🔄 UNDO FUNCTION CALLED at ${timestamp}`, 'system', new Error().stack?.split('\n')[1]?.trim());
+    
+    // If media is open, undo media drawings, otherwise undo map drawings
+    if (window.simpleMediaOverlay && window.simpleMediaOverlay.isVisible) {
+      window.simpleMediaOverlay.undoLastStroke();
+    } else {
+      // Let mapCore handle the undo - it will automatically remove associated waypoints
+      if (this.mapCore) {
+        this.mapCore.undoLastDrawing();
+      }
+    }
+  }
+
+  // Force refresh the entire application
+  forceRefresh() {
+    console.log('ðŸ”„ Force refreshing application...');
+    
+    // Add timestamp to URL to bypass all caching
+    const timestamp = Date.now();
+    const currentUrl = window.location.href.split('?')[0];
+    const newUrl = `${currentUrl}?cacheBust=${timestamp}`;
+    
+    // Force reload with new URL
+    window.location.href = newUrl;
+  }
+
+  // Clear application cache programmatically
+  async clearAppCache() {
+    console.log('ðŸ’¾ Clearing application cache...');
+    
+    try {
+      // Clear service worker cache if it exists
+      if ('serviceWorker' in navigator) {
+        const registration = await navigator.serviceWorker.getRegistration();
+        if (registration) {
+          window.logger && window.logger.log('Clearing service worker cache...', 'system');
+          const cacheNames = await caches.keys();
+          await Promise.all(
+            cacheNames.map(cacheName => caches.delete(cacheName))
+          );
+        }
+      }
+      
+      // Clear local storage
+      localStorage.clear();
+      sessionStorage.clear();
+      
+      // Force refresh after cache clear
+      setTimeout(() => {
+        this.forceRefresh();
+      }, 500);
+      
+      console.log('âœ… Cache cleared successfully');
+      
+    } catch (error) {
+      console.error('âŒ Error clearing cache:', error);
+      // Fallback to force refresh
+      this.forceRefresh();
+    }
+  }
+
+  // Clear only localStorage and sessionStorage (lighter operation)
+  clearStorage() {
+    console.log('ðŸ—‘ï¸ Clearing application storage...');
+    
+    try {
+      // Clear local and session storage
+      localStorage.clear();
+      sessionStorage.clear();
+      
+      console.log('âœ… Storage cleared successfully');
+      
+      // Update cache status after clearing
+      setTimeout(() => {
+        this.updateCacheStatus();
+      }, 500);
+      
+    } catch (error) {
+      console.error('âŒ Error clearing storage:', error);
+    }
+  }
+
+  showVideoDirectly() {
+    // Disabled - using new simple media system
+    window.logger && window.logger.log('Old media system disabled - using simple-media.js', 'system');
+  }
+
+  showMediaFullscreen(type, src) {
+    // Hide color picker when media is opened
+    this.handleColorPickerVisibility('media');
+    
+    // Hide flag picker when media is opened
+    this.handleFlagPickerVisibility('media');
+    
+    // OLD SYSTEM DISABLED - Redirecting to new simple media system
+    if (window.simpleMediaOverlay) {
+      return window.simpleMediaOverlay.show(type, src);
+    } else {
+      console.error('❌ Media system not loaded');
+    }
+  }
+
+  // Media convenience methods for HTML onclick
+  showMedia(type, src) {
+    return this.showMediaFullscreen(type, src);
+  }
+
+  // Public API methods
+  getMapCore() {
+    return this.mapCore;
+  }
+
+  getTelestrationTools() {
+    return this.telestrationTools;
+  }
+
+  getMarkerSystem() {
+    return this.markerSystem;
+  }
+
+  getLocationSystem() {
+    return this.locationSystem;
+  }
+
+  getAnimationSystem() {
+    return this.animationSystem;
+  }
+
+  // Utility methods for broadcast use
+  takeScreenshot() {
+    // TODO: Implement screenshot functionality
+    return null;
+  }
+
+  exportSession() {
+    // TODO: Implement export functionality
+    return null;
+  }
+
+  importSession(data) {
+    // TODO: Implement import functionality
+    return false;
+  }
+
+  // ===== COLOR PICKER METHODS =====
+  
+  // Initialize current color (blue matching our color picker)
+  currentTelestrationColor = '#0066ff';
+
+  // Initialize current flag (default to Iran)
+  currentFlagType = 'flag_iran';
+
+  // Show/hide color picker based on selected tool
+  handleColorPickerVisibility(tool) {
+    const colorPicker = document.getElementById('color-picker');
+    if (!colorPicker) return;
+
+    if (['draw', 'arrow', 'region'].includes(tool)) {
+      colorPicker.style.display = 'flex';
+      this.restoreColorPickerSelection();
+    } else {
+      colorPicker.style.display = 'none';
+    }
+  }
+
+  // Show/hide flag picker based on selected marker
+  handleFlagPickerVisibility(markerType) {
+    const flagPicker = document.getElementById('flag-picker');
+    if (!flagPicker) return;
+
+    // Show flag picker only for flag marker
+    if (markerType === 'flag') {
+      flagPicker.style.display = 'flex';
+      
+      // Ensure proper selection state is maintained when showing flag picker
+      this.restoreFlagPickerSelection();
+      
+    } else {
+      flagPicker.style.display = 'none';
+    }
+  }
+
+  // Set up color picker button events
+  setupColorPickerEvents() {
+    const colorButtons = document.querySelectorAll('.color-btn');
+    
+    colorButtons.forEach(btn => {
+      this.buttonManager.setupButtonPair(btn, {
+        category: 'color',
+        preventMedia: false,
+        handler: (e) => {
+          const color = btn.getAttribute('data-color');
+          this.selectColor(color, btn);
+        }
+      });
+    });
+  }
+
+  // Set up flag picker button events
+  setupFlagPickerEvents() {
+    const flagButtons = document.querySelectorAll('.flag-btn');
+    
+    flagButtons.forEach(btn => {
+      // Don't use buttonManager - handle directly to avoid conflicts with main flag button
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const flag = btn.getAttribute('data-flag');
+        
+        // Direct flag selection without going through button manager
+        this.currentFlagType = `flag_${flag}`;
+        window.logger && window.logger.log(`🏴 Selected flag: ${this.currentFlagType}`, 'markers');
+        
+        // Update visual selection state of flag picker buttons only
+        document.querySelectorAll('.flag-btn').forEach(flagBtn => {
+          flagBtn.classList.remove('selected');
+        });
+        btn.classList.add('selected');
+        
+        // Update marker system with new flag type
+        if (this.markerSystem) {
+          this.markerSystem.currentMarkerType = this.currentFlagType;
+          window.logger && window.logger.log(`🏴 Updated marker system to use: ${this.currentFlagType}`, 'markers');
+        }
+      });
+      
+      // Add touch events for better mobile support
+      this.addTouchEvent(btn, 'touchend', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        btn.click(); // Trigger the click event
+      });
+    });
+  }
+
+  // Initialize color picker with default color selection
+  initializeColorPickerSelection() {
+    // Find the button that matches the current color (#0066ff - blue)
+    const blueButton = document.querySelector(`.color-btn[data-color="#0066ff"]`);
+    if (blueButton) {
+      this.selectColor('#0066ff', blueButton);
+      window.logger && window.logger.log('🎨 Color picker initialized with blue color selected', 'telestration');
+    } else {
+      window.logger && window.logger.warn('🎨 Could not find blue color button for initialization', 'telestration');
+    }
+  }
+
+  // Initialize flag picker with default flag selection
+  initializeFlagPickerSelection() {
+    // Find the button that matches the current flag (iran - default)
+    const iranButton = document.querySelector(`.flag-btn[data-flag="iran"]`);
+    if (iranButton) {
+      // Only update the internal state and picker selection, don't activate main flag button
+      this.currentFlagType = 'flag_iran';
+      iranButton.classList.add('selected');
+      window.logger && window.logger.log('🏴 Flag picker initialized with Iran flag selected (passive mode)', 'markers');
+    } else {
+      window.logger && window.logger.warn('🏴 Could not find Iran flag button for initialization', 'markers');
+    }
+  }
+
+  // Restore proper color picker selection state
+  restoreColorPickerSelection() {
+    // Clear all selections first
+    document.querySelectorAll('.color-btn').forEach(btn => {
+      btn.classList.remove('selected');
+    });
+    
+    // Find and select the button that matches the current color
+    const currentButton = document.querySelector(`.color-btn[data-color="${this.currentTelestrationColor}"]`);
+    if (currentButton) {
+      currentButton.classList.add('selected');
+      window.logger && window.logger.log(`🎨 Color picker selection restored: ${this.currentTelestrationColor}`, 'telestration');
+    } else {
+      window.logger && window.logger.warn(`🎨 Could not find button for current color: ${this.currentTelestrationColor}`, 'telestration');
+    }
+  }
+
+  // Restore proper flag picker selection state
+  restoreFlagPickerSelection() {
+    // Clear all selections first
+    document.querySelectorAll('.flag-btn').forEach(btn => {
+      btn.classList.remove('selected');
+    });
+    
+    // Find and select the button that matches the current flag
+    const currentButton = document.querySelector(`.flag-btn[data-flag="${this.currentFlagType.replace('flag_', '')}"]`);
+    if (currentButton) {
+      currentButton.classList.add('selected');
+      window.logger && window.logger.log(`🏴 Flag picker selection restored: ${this.currentFlagType}`, 'markers');
+    } else {
+      window.logger && window.logger.warn(`🏴 Could not find button for current flag: ${this.currentFlagType}`, 'markers');
+    }
+  }
+
+  // Select a color and update UI
+  selectColor(color, buttonElement) {
+    // Update current color
+    this.currentTelestrationColor = color;
+    window.logger && window.logger.log(`🎨 Selected color: ${color}`, 'telestration');
+    
+    // Update visual selection state
+    document.querySelectorAll('.color-btn').forEach(btn => {
+      btn.classList.remove('selected');
+    });
+    buttonElement.classList.add('selected');
+    
+    // Update telestration tools with new color
+    if (this.telestrationTools) {
+      this.telestrationTools.setCurrentColor(color);
+    }
+  }
+
+  // Select a flag and update UI
+  selectFlag(flag, buttonElement) {
+    // Update current flag type with flag_ prefix
+    this.currentFlagType = `flag_${flag}`;
+    window.logger && window.logger.log(`🏴 Selected flag: ${this.currentFlagType}`, 'markers');
+    
+    // Update visual selection state of flag picker buttons
+    document.querySelectorAll('.flag-btn').forEach(btn => {
+      btn.classList.remove('selected');
+    });
+    buttonElement.classList.add('selected');
+    
+    // IMPORTANT: Keep main flag button active when selecting flag type
+    // Don't touch other marker buttons - let button manager handle that
+    const mainFlagButton = document.getElementById('marker-flag');
+    if (mainFlagButton && !mainFlagButton.classList.contains('active')) {
+      mainFlagButton.classList.add('active');
+    }
+    
+    // Update marker system with new flag type
+    if (this.markerSystem) {
+      this.markerSystem.currentMarkerType = this.currentFlagType;
+      window.logger && window.logger.log(`🏴 Updated marker system to use: ${this.currentFlagType}`, 'markers');
+    }
+  }
+
+  // Get current telestration color (for external access)
+  getCurrentColor() {
+    return this.currentTelestrationColor;
+  }
+
+  // ===== COLOR PICKER METHODS =====
+
+  // Position the label panel the same way as Map Style (right of Debug, or right edge)
+  updateLabelPanelPosition() {
+    const panel      = document.getElementById('label-colors-panel');
+    const debugPanel = document.getElementById('debug-panel');
+    if (!panel) return;
+
+    const margin = 10;
+
+    if (debugPanel && debugPanel.style.display !== 'none') {
+      const r = debugPanel.getBoundingClientRect();
+      const left = r.right + margin;
+      const top  = Math.max(10, r.top);
+      panel.style.left  = left + 'px';
+      panel.style.right = '';
+      panel.style.top   = top + 'px';
+    } else {
+      const top = 60;
+      panel.style.right = margin + 'px';
+      panel.style.left  = '';
+      panel.style.top   = top + 'px';
+    }
+  }
+
+  updateFlagPickerPosition(toolbarX = null, toolbarY = null) {
+    const toolbar = document.getElementById('broadcast-toolbar');
+    const flagPicker = document.getElementById('flag-picker');
+    
+    if (!toolbar || !flagPicker) return;
+    
+    // Get toolbar position - use provided coordinates if available (during drag), otherwise get current position
+    const toolbarRect = toolbar.getBoundingClientRect();
+    const toolbarStyle = window.getComputedStyle(toolbar);
+    
+    const currentToolbarLeft = toolbarX !== null ? toolbarX : (parseInt(toolbarStyle.left) || 76);
+    const currentToolbarTop = toolbarY !== null ? toolbarY : (parseInt(toolbarStyle.top) || 80);
+    
+    // Flag picker width is approximately 42px (30px button + 12px padding)
+    const flagPickerWidth = 42;
+    
+    // Calculate precise positioning - align with the flag marker button
+    // X: Position to the left of the toolbar
+    const flagPickerLeft = currentToolbarLeft - flagPickerWidth - 0.5;
+    
+    // Y: Calculate offset to align with flag button (4th button in first section)
+    const border = 0;
+    const topPadding = 6;
+    const buttonRow = 1; // Flag is on 2nd row (buttons 3 and 4)
+    const flagButtonOffset = (buttonRow * 48) + (buttonRow * 5); // row * button height + gaps
+    
+    const flagPickerTop = currentToolbarTop + border + topPadding + flagButtonOffset;
+    
+    // Apply positioning
+    flagPicker.style.left = flagPickerLeft + 'px';
+    flagPicker.style.top = flagPickerTop + 'px';
+  }
+
+  initializeFlagPickerPosition() {
+    this.updateFlagPickerPosition();
+  }
+
+  // ===== COLOR PICKER POSITION METHODS =====
+
+  updateColorPickerPosition(toolbarX = null, toolbarY = null) {
+    const toolbar     = document.getElementById('broadcast-toolbar');
+    const colorPicker = document.getElementById('color-picker');
+    if (!toolbar || !colorPicker) return;
+
+    const toolbarStyle = window.getComputedStyle(toolbar);
+    const toolbarRect  = toolbar.getBoundingClientRect();
+
+    const currentLeft = toolbarX !== null ? toolbarX : (parseInt(toolbarStyle.left) || 30);
+
+    // X: just to the left of the toolbar, with 1px overlap (same as zoom panel)
+    // Measure actual width; if hidden (display:none) offsetWidth is 0, so force a quick measure
+    let pickerW = colorPicker.offsetWidth;
+    if (!pickerW) {
+      const prev = colorPicker.style.display;
+      colorPicker.style.display = 'flex';
+      colorPicker.style.visibility = 'hidden';
+      pickerW = colorPicker.offsetWidth || 45;
+      colorPicker.style.display = prev;
+      colorPicker.style.visibility = '';
+    }
+    colorPicker.style.left = (currentLeft - pickerW + 1) + 'px';
+
+    // Y: align with the #tool-draw (pencil) button
+    const drawBtn = document.getElementById('tool-draw');
+    if (drawBtn) {
+      const drawRect = drawBtn.getBoundingClientRect();
+      colorPicker.style.top = drawRect.top + 'px';
+    } else {
+      // Fallback: use toolbar top + a fixed offset
+      const currentTop = toolbarY !== null ? toolbarY : (parseInt(toolbarStyle.top) || 30);
+      colorPicker.style.top = (currentTop + 6) + 'px';
+    }
+  }
+
+  initializeColorPickerPosition() {
+    this.updateColorPickerPosition();
+  }
+
+  // ===== ZOOM CONTROLS METHODS =====
+  
+  // Centralized zoom controls positioning function
+  updateZoomControlsPosition(toolbarX = null, toolbarY = null) {
+    const toolbar        = document.getElementById('broadcast-toolbar');
+    const zoomControls   = document.getElementById('zoom-controls');
+    const settingsPanel  = document.getElementById('settings-controls');
+
+    if (!toolbar || !zoomControls) return;
+
+    const toolbarRect = toolbar.getBoundingClientRect();
+    const currentLeft  = toolbarX !== null ? toolbarX : toolbarRect.left;
+    const currentTop   = toolbarY !== null ? toolbarY : toolbarRect.top;
+    const toolbarH     = toolbarRect.height;
+
+    const zoomRect = zoomControls.getBoundingClientRect();
+    let zoomW = zoomRect.width  < 10 ? 42 : zoomRect.width;
+    let zoomH = zoomRect.height < 10 ? 68 : zoomRect.height;
+
+    // X: left-align with toolbar (1px overlap to hide double border)
+    const panelLeft = currentLeft - zoomW + 1;
+
+    // Zoom (+/-): bottom-align with toolbar bottom
+    const toolbarBottom = currentTop + toolbarH;
+    const zoomTop = toolbarBottom - zoomH + 5;
+
+    zoomControls.style.left       = panelLeft + 'px';
+    zoomControls.style.top        = zoomTop   + 'px';
+    zoomControls.style.visibility = 'visible'; // Reveal after correct position is set
+
+    // Settings (Aa + ⊞): sit just above the zoom panel
+    if (settingsPanel) {
+      const settRect = settingsPanel.getBoundingClientRect();
+      const settH    = settRect.height < 10 ? 78 : settRect.height;
+      settingsPanel.style.left       = panelLeft + 'px';
+      settingsPanel.style.top        = (zoomTop - settH - 4) + 'px';
+      settingsPanel.style.visibility = 'visible'; // Reveal after correct position is set
+    }
+  }
+
+  // Initialize zoom controls position relative to toolbar
+  initializeZoomControlsPosition() {
+    this.updateZoomControlsPosition();
+  }
+
+  // Initialize zoom controls event handlers
+  initializeZoomControls() {
+    window.logger && window.logger.log('🔍 Initializing zoom controls...', 'system');
+    
+    const zoomInBtn = document.getElementById('zoom-in');
+    const zoomOutBtn = document.getElementById('zoom-out');
+    
+    window.logger && window.logger.log('Zoom In Button:', 'system', zoomInBtn);
+    window.logger && window.logger.log('Zoom Out Button:', 'system', zoomOutBtn);
+    
+    if (!zoomInBtn || !zoomOutBtn) {
+      console.error('❌ Zoom control buttons not found!');
+      return;
+    }
+    
+    window.logger && window.logger.log('✅ Both zoom buttons found, adding events...', 'system');
+    
+    // Add touch and mouse event handlers with visual feedback
+    this.addTouchEvent(zoomInBtn, 'touchstart', (e) => {
+      e.preventDefault();
+      zoomInBtn.classList.add('touch-pressed');
+      window.logger && window.logger.log('📱 Zoom In Touch Event', 'system');
+      this.handleZoomIn();
+    }, true);
+    
+    this.addTouchEvent(zoomInBtn, 'touchend', (e) => {
+      zoomInBtn.classList.remove('touch-pressed');
+    }, true);
+    
+    this.addTouchEvent(zoomInBtn, 'touchcancel', (e) => {
+      zoomInBtn.classList.remove('touch-pressed');
+    }, true);
+    
+    this.addTouchEvent(zoomOutBtn, 'touchstart', (e) => {
+      e.preventDefault();
+      zoomOutBtn.classList.add('touch-pressed');
+      window.logger && window.logger.log('📱 Zoom Out Touch Event', 'system');
+      this.handleZoomOut();
+    }, true);
+    
+    this.addTouchEvent(zoomOutBtn, 'touchend', (e) => {
+      zoomOutBtn.classList.remove('touch-pressed');
+    }, true);
+    
+    this.addTouchEvent(zoomOutBtn, 'touchcancel', (e) => {
+      zoomOutBtn.classList.remove('touch-pressed');
+    }, true);
+    
+    // Mouse fallbacks
+    zoomInBtn.addEventListener('click', (e) => {
+      window.logger && window.logger.log('🖱️ Zoom In Click Event', 'system');
+      this.handleZoomIn();
+    });
+    
+    zoomOutBtn.addEventListener('click', (e) => {
+      window.logger && window.logger.log('🖱️ Zoom Out Click Event', 'system');
+      this.handleZoomOut();
+    });
+    
+    window.logger && window.logger.log('🔍 Zoom controls initialized successfully', 'system');
+  }
+
+  // Handle zoom in action
+  handleZoomIn() {
+    window.logger && window.logger.log('🔍 handleZoomIn called', 'system');
+    window.logger.log('system', 'MapCore exists:', !!this.mapCore);
+    
+    if (this.mapCore && this.mapCore.getMap()) {
+      const map = this.mapCore.getMap();
+      window.logger.log('system', 'Map instance:', map);
+      
+      try {
+        // Use smooth zoom with animation options
+        map.zoomIn(0.125, {
+          animate: true,
+          duration: 0.25 // 250ms smooth animation
+        });
+        window.logger && window.logger.log(`✅ zoomIn(0.125) called successfully`, 'system');
+        
+        // Log the new zoom level after animation
+        setTimeout(() => {
+          window.logger.log('system', `🔍 New zoom level: ${map.getZoom().toFixed(3)}`);
+        }, 300);
+      } catch (error) {
+        console.error('❌ Error with zoomIn:', error);
+      }
+    } else {
+      console.error('❌ MapCore or map instance not available');
+    }
+  }
+
+  // Handle zoom out action
+  handleZoomOut() {
+    window.logger && window.logger.log('🔍 handleZoomOut called', 'system');
+    window.logger && window.logger.log('MapCore exists:', 'system', !!this.mapCore);
+    
+    if (this.mapCore && this.mapCore.getMap()) {
+      const map = this.mapCore.getMap();
+      window.logger && window.logger.log('Map instance:', 'system', map);
+      
+      try {
+        // Use smooth zoom with animation options
+        map.zoomOut(0.125, {
+          animate: true,
+          duration: 0.25 // 250ms smooth animation
+        });
+        window.logger && window.logger.log(`✅ zoomOut(0.125) called successfully`, 'system');
+        
+        // Log the new zoom level after animation
+        setTimeout(() => {
+          window.logger.log('system', `🔍 New zoom level: ${map.getZoom().toFixed(3)}`);
+        }, 300);
+      } catch (error) {
+        console.error('❌ Error with zoomOut:', error);
+      }
+    } else {
+      console.error('❌ MapCore or map instance not available');
+    }
+  }
+}
+
+// Global app instance
+let app;
+
+// Initialize when DOM is ready
+document.addEventListener('DOMContentLoaded', () => {
+  app = new BroadcastTelestrationApp();
+  
+  // Make app globally accessible for debugging
+  window.app = app;
+  window._appInstance = app;   // used by story-manager for label pick helpers
+});
+
+// Global functions for media buttons
+window.showImageDirect = (imageNumber) => {
+  // Hide color picker when media button is pressed
+  if (window.app) {
+    window.app.handleColorPickerVisibility('media');
+    window.app.handleFlagPickerVisibility('media');
+  }
+  
+  const imageFiles = [
+    'media/images/wild_1.jpeg',    // i1
+    'media/images/boat_2.jpg'      // i2
+  ];
+  
+  if (imageNumber >= 1 && imageNumber <= imageFiles.length) {
+    const src = imageFiles[imageNumber - 1];
+    if (window.app) {
+      window.app.showMediaFullscreen('image', src);
+      // Ensure the button state is updated after media is shown
+      setTimeout(() => {
+        if (window.simpleMediaOverlay) {
+          window.simpleMediaOverlay.updateMediaButtonStates('image', src);
+        }
+      }, 100);
+    }
+  }
+};
+
+// Global function for clip buttons
+window.showClipDirect = (clipNumber) => {
+  // Hide color picker when media button is pressed
+  if (window.app) {
+    window.app.handleColorPickerVisibility('media');
+    window.app.handleFlagPickerVisibility('media');
+  }
+  
+  const clipFiles = [
+    'media/clips/Boat_1.mp4',      // c1
+    'media/clips/Wildlife_2.mp4'   // c2
+  ];
+  
+  if (clipNumber >= 1 && clipNumber <= clipFiles.length) {
+    const src = clipFiles[clipNumber - 1];
+    if (window.app) {
+      window.app.showMediaFullscreen('video', src);
+      // Ensure the button state is updated after media is shown
+      setTimeout(() => {
+        if (window.simpleMediaOverlay) {
+          window.simpleMediaOverlay.updateMediaButtonStates('video', src);
+        }
+      }, 100);
+    }
+  }
+};
+
+// Legacy function for backward compatibility
+window.showVideoDirect = () => {
+  // Hide color picker when media button is pressed
+  if (window.app) {
+    window.app.handleColorPickerVisibility('media');
+    window.app.handleFlagPickerVisibility('media');
+  }
+  
+  showClipDirect(1); // Default to first clip
+};
+
+// Debug function to test media overlay directly
+window.testMediaOverlay = () => {  // Hide color picker when media is tested
+  if (window.app) {
+    window.app.handleColorPickerVisibility('media');
+    window.app.handleFlagPickerVisibility('media');
+  }
+    if (window.simpleMediaOverlay) {
+    window.simpleMediaOverlay.show('image', 'media/images/Sample_1.png');
+  } else {
+    console.error('âŒ No simpleMediaOverlay found');
+  }
+};
+
+// Export for external use
+window.BroadcastTelestrationApp = BroadcastTelestrationApp;

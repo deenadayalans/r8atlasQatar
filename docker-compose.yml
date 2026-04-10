@@ -1,0 +1,23 @@
+# Local PostgreSQL for TOUCH presets + users (optional).
+# Usage:
+#   docker compose up -d
+#   echo 'DATABASE_URL=postgresql://touch:touch@localhost:5433/touch' >> .env
+#   npm start
+#
+# Port 5433 avoids clashing with a host Postgres on 5432.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: touch-postgres
+    environment:
+      POSTGRES_USER: touch
+      POSTGRES_PASSWORD: touch
+      POSTGRES_DB: touch
+    ports:
+      - '5433:5432'
+    volumes:
+      - touch_pgdata:/var/lib/postgresql/data
+
+volumes:
+  touch_pgdata:

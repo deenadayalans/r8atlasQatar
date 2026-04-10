@@ -1,0 +1,15 @@
+{
+  "story": "Gaza — Strike Targets",
+  "description": "Reported strike locations and strategic targets",
+  "locations": [
+    { "id": "gz_01", "name": "Gaza City Strike Zone A",   "lat": 31.534, "lng": 34.448, "type": "target",     "description": "Northern Gaza City", "color": "#E53935" },
+    { "id": "gz_02", "name": "Jabalia Camp",              "lat": 31.548, "lng": 34.487, "type": "camp",       "description": "North Gaza refugee camp area" },
+    { "id": "gz_03", "name": "Beit Hanoun",               "lat": 31.544, "lng": 34.528, "type": "explosion",  "description": "Northeast Gaza border town", "color": "#FF6F00" },
+    { "id": "gz_04", "name": "Gaza Port",                 "lat": 31.527, "lng": 34.425, "type": "port",       "description": "Gaza City harbour" },
+    { "id": "gz_05", "name": "Rafah Border Crossing",     "lat": 31.181, "lng": 34.256, "type": "checkpoint", "description": "Egypt-Gaza border crossing" },
+    { "id": "gz_06", "name": "Khan Younis Target",        "lat": 31.345, "lng": 34.305, "type": "target",     "description": "Southern Gaza city", "color": "#E53935" },
+    { "id": "gz_07", "name": "Underground Network North", "lat": 31.531, "lng": 34.451, "type": "target",     "description": "Reported tunnel network area" },
+    { "id": "gz_08", "name": "Underground Network South", "lat": 31.280, "lng": 34.270, "type": "target",     "description": "Reported tunnel network area — Rafah" },
+    { "id": "gz_09", "name": "Erez Crossing",             "lat": 31.594, "lng": 34.494, "type": "checkpoint", "description": "North Gaza — Israel crossing" }
+  ]
+}

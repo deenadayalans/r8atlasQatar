@@ -1,0 +1,107 @@
+/* ===== PATH + PATH-ANIMATION MARKER STYLES ===== */
+
+/* GL-projected path overlay (globe / tilt) — sits above tiles, matches Mapbox project(). */
+.touch-path-anim-gl-overlay {
+  pointer-events: none;
+}
+
+/* Ghost / tube path — shown when debug paths are OFF. */
+.anim-path-tube {
+  stroke-linecap:  round;
+  stroke-linejoin: round;
+  transition: opacity 600ms ease;
+  will-change: filter;
+}
+
+/* Directional flow on the white contrail — dash *pattern* only. Scroll speed is
+   TOUCH_CONFIG.pathLine.contrailFlowPps (pathanimations.js rAF); CSS @keyframes reset
+   every Leaflet setLatLngs tick, so they cannot control speed reliably. */
+.anim-path-flow {
+  --contrail-dash: 34px;
+  --contrail-gap:  16px;
+  stroke-dasharray:  var(--contrail-dash) var(--contrail-gap);
+  stroke-linecap:    round;
+  stroke-linejoin:   round;
+  will-change: stroke-dashoffset;
+}
+
+/* Hardware-accelerated smooth animations */
+.leaflet-marker-icon {
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+/* Smooth transitions for animated markers */
+.jet-marker .leaflet-marker-icon,
+.missile-marker .leaflet-marker-icon {
+  transition: transform 16ms linear;
+  transform-origin: center center;
+  opacity: 1;
+}
+
+/* Path animation markers with shadow support */
+.animated-path-marker {
+  transform-origin: center center !important;
+  will-change: transform;
+}
+
+.animation-container {
+  position: relative !important;
+  overflow: visible !important;
+  will-change: transform;
+}
+
+.rotatable-group {
+  will-change: transform;
+  backface-visibility: hidden;
+  transform: translateZ(0);
+  transition: transform 100ms linear;
+}
+
+.animation-container .path-shadow {
+  position: absolute !important;
+  pointer-events: none !important;
+  z-index: 0 !important;
+}
+
+.animation-container .main-icon {
+  position: relative !important;
+  z-index: 1 !important;
+  transform-origin: center center !important;
+}
+
+/* Fallback marker (unknown type) — markers.js createGenericIcon */
+.generic-marker-icon {
+  width: 48px;
+  height: 48px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.marker-body {
+  font-size: 36px;
+  position: relative;
+  z-index: 2;
+  animation: markerPulse 2s ease-in-out infinite;
+  filter: drop-shadow(0 0 5px rgba(0, 0, 0, 0.3));
+}
+
+@keyframes markerPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marker-body {
+    animation: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .generic-marker-icon {
+    width: 40px;
+    height: 40px;
+  }
+}
