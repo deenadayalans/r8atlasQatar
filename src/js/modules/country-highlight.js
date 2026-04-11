@@ -1317,9 +1317,23 @@
       } else if (effectiveType === 'mb_light') {
         styleUrl = 'mapbox://styles/mapbox/' + (MB_STYLE_MAP.mb_light || 'light-v11');
       } else {
-        // Basemap: from config (mapboxStyleUrl) or local vector style if set
+        // Basemap (custom vector): optional per-browser URL from Scene/home story storage (see touch_basemap_settings.basemap.mapboxStyleUrl).
+        let persistedCustomUrl = '';
+        try {
+          const rawBm = localStorage.getItem('touch_basemap_settings');
+          if (rawBm) {
+            const parsed = JSON.parse(rawBm);
+            const u =
+              parsed &&
+              parsed.basemap &&
+              typeof parsed.basemap.mapboxStyleUrl === 'string'
+                ? parsed.basemap.mapboxStyleUrl.trim()
+                : '';
+            if (u) persistedCustomUrl = u;
+          }
+        } catch (_) {}
         const localBasemap = (localStyles.mb_basemap || localStyles.basemap || '').trim();
-        styleUrl = (localEnabled && localBasemap) ? localBasemap : null;
+        styleUrl = persistedCustomUrl || ((localEnabled && localBasemap) ? localBasemap : null);
         if (!styleUrl && customMapboxStyle) styleUrl = customMapboxStyle;
         if (!styleUrl) styleUrl = 'mapbox://styles/mapbox/' + (MB_STYLE_MAP.mb_basemap || 'dark-v11');
         usedLocalVector = !!(localEnabled && localBasemap && styleUrl === localBasemap);

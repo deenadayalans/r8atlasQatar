@@ -1,0 +1,19 @@
+# Oracle Database 23ai Free — local dev for TOUCH (see .env.example for Node env vars).
+# Startup can take several minutes on first run.
+#
+#   docker compose -f docker-compose.oracle.yml up -d
+#   # wait until healthy, then:
+#   export ORACLE_USER=touch
+#   export ORACLE_PASSWORD=touch
+#   export ORACLE_CONNECT_STRING=localhost:1521/FREEPDB1
+#   npm start
+
+services:
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    environment:
+      ORACLE_PASSWORD: OracleDev123
+      APP_USER: touch
+      APP_USER_PASSWORD: touch
+    ports:
+      - "1521:1521"

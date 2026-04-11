@@ -1267,13 +1267,28 @@ html.touch-toolbar-layout-modular .toolbar-modular-context-cell.toolbar-modular-
   overflow: hidden;
 }
 
-/* Map icons / tabs / zoom: separate glass card from telestration */
+/* Map icons / tabs / zoom: glass card on inner .touch-modular-drag-panel (td stays layout-only) */
 html.touch-toolbar-layout-modular .locations-cell {
   flex: 1 1 auto;
   width: auto;
   min-width: var(--touch-modular-column-width);
   max-width: 100%;
   margin: 0 !important;
+  box-sizing: border-box;
+  align-self: flex-start;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  overflow: visible;
+}
+
+html.touch-toolbar-layout-modular .locations-cell > .touch-modular-drag-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
   box-sizing: border-box;
   align-self: flex-start;
   background: var(--touch-modular-panel-bg) !important;
@@ -1284,6 +1299,17 @@ html.touch-toolbar-layout-modular .locations-cell {
   box-shadow: var(--touch-modular-panel-shadow);
   padding: var(--touch-modular-module-padding) !important;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+html.touch-toolbar-layout-modular .locations-cell > .touch-modular-drag-panel > .touch-modular-drag-panel__inner {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* Modular: hide ON AIR / OFFLINE badge (broadcast mode still toggles on body for logic). */
@@ -1298,7 +1324,7 @@ html:not(.touch-toolbar-layout-modular) .toolbar-modular-scenes-cell {
   display: none !important;
 }
 
-/* Modular: scene quick-slots — same glass + width rhythm as .locations-cell (marker panel) */
+/* Modular: SCENES column — glass on .touch-modular-drag-panel */
 html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell {
   flex: 0 0 auto;
   flex-basis: var(--touch-modular-scenes-panel-width);
@@ -1308,6 +1334,20 @@ html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell {
   margin: 0 !important;
   box-sizing: border-box;
   align-self: flex-start;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  overflow: visible;
+  color: #2a2a2a;
+  color-scheme: only light;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell > .touch-modular-drag-panel {
+  width: 100%;
+  box-sizing: border-box;
   background: var(--touch-modular-panel-bg) !important;
   backdrop-filter: var(--touch-modular-panel-blur);
   -webkit-backdrop-filter: var(--touch-modular-panel-blur);
@@ -1316,8 +1356,56 @@ html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell {
   box-shadow: var(--touch-modular-panel-shadow);
   padding: var(--touch-modular-module-padding) !important;
   overflow: hidden;
-  color: #2a2a2a;
-  color-scheme: only light;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(92vh, 880px);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell > .touch-modular-drag-panel > .touch-modular-drag-panel__inner {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* User-dragged modular panels: fixed layer above map */
+html.touch-toolbar-layout-modular .touch-modular-drag-panel--floating {
+  position: fixed !important;
+  z-index: 2500 !important;
+  margin: 0 !important;
+  max-height: min(92vh, 900px) !important;
+  /* Floated panel is still under td.touch-modular-td--floated { pointer-events: none } — re-enable hits */
+  pointer-events: auto !important;
+}
+
+html.touch-toolbar-layout-modular .touch-modular-drag-panel--floating .touch-modular-drag-panel__inner {
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Collapse table cell when its panel is torn out to fixed positioning.
+ * Do NOT set opacity:0 on the td — the floating .touch-modular-drag-panel is still a DOM descendant;
+ * parent opacity would hide the fixed panel (panels flashed then vanished after localStorage restore). */
+html.touch-toolbar-layout-modular td.touch-modular-td--floated {
+  flex: 0 0 0 !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  border: none !important;
+  pointer-events: none;
+}
+
+/* Classic toolbar: drag wrappers are transparent pass-through */
+html:not(.touch-toolbar-layout-modular) .touch-modular-drag-panel {
+  display: contents;
+}
+html:not(.touch-toolbar-layout-modular) .touch-modular-drag-panel__inner {
+  display: contents;
 }
 
 html.touch-toolbar-layout-modular .toolbar-modular-scenes-inner {
@@ -1336,6 +1424,69 @@ html.touch-toolbar-layout-modular .toolbar-modular-scenes-inner .toolbar-panel__
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: rgba(17, 17, 17, 0.5);
+}
+
+/* Active story scene list (scene-edit layout; beside markers column) */
+html.touch-toolbar-layout-modular .toolbar-active-story-scenes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+html.touch-toolbar-layout-modular .toolbar-active-story-scenes__hint {
+  font-size: 10px;
+  line-height: 1.35;
+  font-weight: 600;
+  color: rgba(17, 17, 17, 0.45);
+  text-align: center;
+  padding: 6px 4px;
+}
+html.touch-toolbar-layout-modular .toolbar-story-scene-btn {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  min-height: 36px !important;
+  padding: 8px 10px !important;
+  border-radius: 16px !important;
+  white-space: normal !important;
+  line-height: 1.25 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  text-align: center;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  margin: 0 !important;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.32) !important;
+  color: rgba(17, 17, 17, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+html.touch-toolbar-layout-modular .toolbar-story-scene-btn--active {
+  background: var(--touch-accent) !important;
+  color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 10px rgba(var(--touch-accent-rgb), 0.35) !important;
+}
+html.touch-toolbar-layout-modular .toolbar-story-scene-btn:active {
+  transform: scale(0.98);
+}
+html.touch-toolbar-layout-modular .toolbar-story-scene-btn--active:active {
+  background: rgb(110, 16, 45) !important;
+  color: #fff !important;
 }
 
 html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell .location-slot-buttons {
@@ -1444,6 +1595,13 @@ html.touch-toolbar-layout-modular .locations-cell .single-column-grid > .toolbar
 }
 
 html.touch-toolbar-layout-modular .touch-location-slots-host-classic:empty {
+  display: none !important;
+  margin: 0 !important;
+  min-height: 0 !important;
+}
+
+/* Scene-edit: preset slot strip under map icons duplicates the SCENES card — keep only the right column list */
+html.touch-toolbar-layout-modular.touch-layout-scene-edit .locations-cell .touch-location-slots-host-classic {
   display: none !important;
   margin: 0 !important;
   min-height: 0 !important;

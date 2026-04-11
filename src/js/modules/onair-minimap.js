@@ -89,7 +89,8 @@
   OnAirMinimap.prototype._scheduleAutohide = function () {
     this._clearAutohideTimer();
     if (!this._autohideEnabled) return;
-    if (this._userDisabled || !this._broadcastWantsVisible) return;
+    var offline = global.document.body && global.document.body.classList.contains('mode-offline');
+    if (this._userDisabled || (!this._broadcastWantsVisible && !offline)) return;
     var sec = Math.max(3, Math.min(600, parseInt(this._autohideSec, 10) || DEF_AUTOHIDE_SEC));
     var self = this;
     this._autohideTimer = setTimeout(function () {
@@ -121,7 +122,8 @@
 
   OnAirMinimap.prototype._onAutohideActivityEnd = function () {
     if (!this._autohideEnabled) return;
-    if (this._userDisabled || !this._broadcastWantsVisible) return;
+    var offline = global.document.body && global.document.body.classList.contains('mode-offline');
+    if (this._userDisabled || (!this._broadcastWantsVisible && !offline)) return;
     this._scheduleAutohide();
   };
 
@@ -269,12 +271,19 @@
     });
   };
 
+  /** Locator enabled + (ON AIR broadcast or OFFLINE/rehearse scene work). */
+  OnAirMinimap.prototype._shouldSyncOverview = function () {
+    if (this._userDisabled) return false;
+    var offline = global.document.body && global.document.body.classList.contains('mode-offline');
+    return !!this._broadcastWantsVisible || !!offline;
+  };
+
   /**
    * Hide/show entire #onair-minimap-wrap (fade when hiding so padding/border don’t pop off abruptly).
    */
   OnAirMinimap.prototype._applyWrapVisibility = function () {
     if (!this.wrap) return;
-    var logicalOn = !!this._broadcastWantsVisible && !this._userDisabled;
+    var logicalOn = this._shouldSyncOverview();
     if (!logicalOn) {
       this._clearAutohideTimer();
       this._idleHidden = false;
@@ -361,7 +370,7 @@
       this._idleHidden = false;
     }
     this._applyWrapVisibility();
-    if (on && this._broadcastWantsVisible) {
+    if (this._shouldSyncOverview()) {
       this._bindMainListeners(true);
       var self = this;
       requestAnimationFrame(function () {
@@ -446,7 +455,7 @@
     }
     this._applyWrapVisibility();
     if (!this._inited) return;
-    if (show && !this._userDisabled) {
+    if (this._shouldSyncOverview()) {
       this._bindMainListeners(true);
       var self = this;
       requestAnimationFrame(function () {
@@ -464,7 +473,6 @@
 
   OnAirMinimap.prototype.sync = function () {
     if (!this.map || !this._rectGroup || !this.mainMap) return;
-    if (!global.document.body || !global.document.body.classList.contains('mode-onair')) return;
     if (this._userDisabled) return;
     if (this._idleHidden) return;
 

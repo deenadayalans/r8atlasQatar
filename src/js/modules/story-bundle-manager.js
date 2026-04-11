@@ -143,10 +143,20 @@
   }
 
   async function _applyBroadcastPayloadById(broadcastId, app) {
-    if (!_postgresStoryMode() || !window.touchBroadcastApi || !broadcastId) return;
+    if (!broadcastId) return;
+    const bid = String(broadcastId);
     try {
-      const gr = await window.touchBroadcastApi.getBroadcast(String(broadcastId));
-      if (gr.ok && gr.data) _applyStoryPayload(gr.data.payload, app);
+      if (_postgresStoryMode() && window.touchBroadcastApi) {
+        const gr = await window.touchBroadcastApi.getBroadcast(bid);
+        if (gr.ok && gr.data) {
+          _applyStoryPayload(gr.data.payload, app);
+          return;
+        }
+      }
+      const bundle = await getBundle(bid);
+      if (bundle && bundle.basemapEnvelope && typeof bundle.basemapEnvelope === 'object') {
+        _applyBasemapEnvelope(bundle.basemapEnvelope, app);
+      }
     } catch (_) {}
   }
 
@@ -580,18 +590,22 @@
       credentials: 'same-origin',
       body: JSON.stringify(bundle)
     });
+    const text = (await r.text().catch(() => '')) || '';
     if (!r.ok) {
-      const t = (await r.text().catch(() => '')).trim();
-      const base = t || 'HTTP ' + r.status;
+      let msg = text.trim() || 'HTTP ' + r.status;
+      try {
+        const j = JSON.parse(text);
+        if (j && j.error) msg = String(j.error);
+      } catch (_) {}
       if (r.status === 404) {
         throw new Error(
-          base +
+          msg +
             ' — The story-bundle API is not active. Restart the Node server (npm start) so it loads the latest server.js with /api/story-bundles routes.'
         );
       }
-      throw new Error(base || 'Save failed');
+      throw new Error(msg || 'Save failed');
     }
-    return r.json();
+    return text ? JSON.parse(text) : {};
   }
 
   async function listBundles() {
@@ -630,8 +644,13 @@
     try {
       if (_postgresStoryMode() && window.touchBroadcastApi && typeof window.touchBroadcastApi.getBroadcast === 'function') {
         const br = await window.touchBroadcastApi.getBroadcast(sid);
-        const p = br && br.ok && br.data && typeof br.data.payload === 'object' ? br.data.payload : {};
-        window.__touchStoryShowLiveToolbarMarkers = p.showLiveToolbarMarkers === true;
+        if (br && br.ok && br.data) {
+          const p = typeof br.data.payload === 'object' ? br.data.payload : {};
+          window.__touchStoryShowLiveToolbarMarkers = p.showLiveToolbarMarkers === true;
+        } else {
+          const bundle = await getBundle(sid);
+          window.__touchStoryShowLiveToolbarMarkers = !!(bundle && bundle.showLiveToolbarMarkers === true);
+        }
       } else {
         const bundle = await getBundle(sid);
         window.__touchStoryShowLiveToolbarMarkers = !!(bundle && bundle.showLiveToolbarMarkers === true);
@@ -652,11 +671,17 @@
       if (_postgresStoryMode() && window.touchBroadcastApi && typeof window.touchBroadcastApi.getBroadcast === 'function'
         && typeof window.touchBroadcastApi.patchBroadcast === 'function') {
         const br = await window.touchBroadcastApi.getBroadcast(sid);
-        const prev = br && br.ok && br.data && typeof br.data.payload === 'object' ? br.data.payload : {};
-        const pr = await window.touchBroadcastApi.patchBroadcast(sid, {
-          payload: Object.assign({}, prev, { showLiveToolbarMarkers: v })
-        });
-        if (!pr || !pr.ok) return { ok: false, error: (pr && pr.data && pr.data.error) || 'patch failed' };
+        if (br && br.ok && br.data) {
+          const prev = typeof br.data.payload === 'object' ? br.data.payload : {};
+          const pr = await window.touchBroadcastApi.patchBroadcast(sid, {
+            payload: Object.assign({}, prev, { showLiveToolbarMarkers: v })
+          });
+          if (!pr || !pr.ok) return { ok: false, error: (pr && pr.data && pr.data.error) || 'patch failed' };
+        } else {
+          const bundle = await getBundle(sid);
+          bundle.showLiveToolbarMarkers = v;
+          await saveBundle(bundle);
+        }
       } else {
         const bundle = await getBundle(sid);
         bundle.showLiveToolbarMarkers = v;
@@ -688,6 +713,35 @@
   let _pendingSceneDeleteKey = '';
   let _lastBroadcastRows = [];
   let _lastFileRows = [];
+
+  function _rowIsFileOnlyStory(storyId) {
+    const id = String(storyId || '').trim();
+    if (!id) return false;
+    const row = _lastBroadcastRows.find((r) => String(r && r.id) === id);
+    return !!(row && row.touchFileOnlyStory);
+  }
+
+  /** On-disk stories (e.g. duplicates) not in Postgres — merge into Story Manager when DB mode is on. */
+  function _mergeFileOnlyIntoBroadcastRows(dbRows, fileRows) {
+    const db = Array.isArray(dbRows) ? dbRows.slice() : [];
+    const had = new Set(db.map((r) => String(r && r.id)));
+    const files = Array.isArray(fileRows) ? fileRows : [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const fid = f && f.id != null ? String(f.id).trim() : '';
+      if (!fid || had.has(fid)) continue;
+      const sc = f.sceneCount != null ? Number(f.sceneCount) || 0 : 0;
+      db.push({
+        id: fid,
+        name: f.name != null ? String(f.name) : fid,
+        scene_count: sc,
+        touchFileOnlyStory: true,
+        updatedAt: f.updatedAt || null
+      });
+      had.add(fid);
+    }
+    return db;
+  }
 
   let _storySearchQueryLower = '';
   let _storySearchIndexToken = 0;
@@ -784,6 +838,12 @@
           const r = await window.touchBroadcastApi.listScenes(id);
           if (r.ok && Array.isArray(r.data)) {
             names = r.data.map((s) => _sceneSearchBlobFromScene(s));
+          }
+          if (!names.length) {
+            const r2 = await _fetchJson('/api/story-bundles/' + encodeURIComponent(id) + '/scenes');
+            if (r2.ok && Array.isArray(r2.data)) {
+              names = r2.data.map((s) => _sceneSearchBlobFromScene(s));
+            }
           }
         } else {
           const r = await _fetchJson('/api/story-bundles/' + encodeURIComponent(id) + '/scenes');
@@ -965,6 +1025,24 @@
     } catch (_) {
       scenes = [];
     }
+    if (!scenes.length) {
+      try {
+        const fr = await fetch('/api/story-bundles/' + encodeURIComponent(id) + '/scenes', {
+          credentials: 'same-origin',
+          cache: 'no-store'
+        });
+        const data = await fr.json().catch(() => []);
+        if (fr.ok && Array.isArray(data) && data.length) {
+          scenes = data.map((s) => ({
+            id: s && s.id != null ? String(s.id) : '',
+            name: s && s.name != null ? String(s.name) : 'Scene',
+            isHome: false
+          }));
+        }
+      } catch (_) {
+        scenes = [];
+      }
+    }
     if (!scenes.length) scenes = _dummyScenes(fallbackCount);
     if ((_sceneCacheGen[id] | 0) !== genAtStart) {
       _renderBroadcastList(_lastBroadcastRows);
@@ -975,7 +1053,7 @@
   }
 
   async function _getSceneByStory(storyId, sceneId) {
-    if (_postgresStoryMode() && window.touchBroadcastApi) {
+    if (_postgresStoryMode() && window.touchBroadcastApi && !_rowIsFileOnlyStory(storyId)) {
       return window.touchBroadcastApi.getScene(storyId, sceneId);
     }
     const r = await fetch(
@@ -987,7 +1065,7 @@
   }
 
   async function _patchSceneByStory(storyId, sceneId, body) {
-    if (_postgresStoryMode() && window.touchBroadcastApi) {
+    if (_postgresStoryMode() && window.touchBroadcastApi && !_rowIsFileOnlyStory(storyId)) {
       return window.touchBroadcastApi.patchScene(storyId, sceneId, body || {});
     }
     const r = await fetch(
@@ -1006,7 +1084,7 @@
   async function _patchStoryById(storyId, body) {
     const sid = String(storyId || '').trim();
     if (!sid) return { ok: false, status: 400, data: { error: 'Missing story id' } };
-    if (_postgresStoryMode() && window.touchBroadcastApi) {
+    if (_postgresStoryMode() && window.touchBroadcastApi && !_rowIsFileOnlyStory(sid)) {
       return window.touchBroadcastApi.patchBroadcast(sid, body || {});
     }
     const r = await fetch('/api/story-bundles/' + encodeURIComponent(sid), {
@@ -1020,7 +1098,7 @@
   }
 
   async function _deleteSceneByStory(storyId, sceneId) {
-    if (_postgresStoryMode() && window.touchBroadcastApi) {
+    if (_postgresStoryMode() && window.touchBroadcastApi && !_rowIsFileOnlyStory(storyId)) {
       return window.touchBroadcastApi.deleteScene(storyId, sceneId);
     }
     const r = await fetch(
@@ -1032,7 +1110,7 @@
   }
 
   async function _createSceneByStory(storyId, body) {
-    if (_postgresStoryMode() && window.touchBroadcastApi) {
+    if (_postgresStoryMode() && window.touchBroadcastApi && !_rowIsFileOnlyStory(storyId)) {
       return window.touchBroadcastApi.createScene(storyId, body || {});
     }
     const headers = { 'Content-Type': 'application/json' };
@@ -1084,6 +1162,14 @@
       if (_postgresStoryMode() && window.touchBroadcastApi && typeof window.touchBroadcastApi.listScenes === 'function') {
         const r = await window.touchBroadcastApi.listScenes(sid);
         if (r && r.ok && Array.isArray(r.data)) rows = r.data;
+        if (!rows.length) {
+          const r2 = await fetch('/api/story-bundles/' + encodeURIComponent(sid) + '/scenes', {
+            credentials: 'same-origin',
+            cache: 'no-store'
+          });
+          const data = await r2.json().catch(() => []);
+          if (r2.ok && Array.isArray(data)) rows = data;
+        }
       } else {
         const r = await fetch('/api/story-bundles/' + encodeURIComponent(sid) + '/scenes', {
           credentials: 'same-origin',
@@ -1108,7 +1194,8 @@
     const sid = String(storyId || '').trim();
     const scid = String(sceneId || '').trim();
     if (!sid || !scid) return { ok: false, status: 400, data: { error: 'Missing story or scene id' } };
-    if (_postgresStoryMode() && window.touchBroadcastApi && typeof window.touchBroadcastApi.postHome === 'function') {
+    if (_postgresStoryMode() && window.touchBroadcastApi && typeof window.touchBroadcastApi.postHome === 'function'
+      && !_rowIsFileOnlyStory(sid)) {
       return window.touchBroadcastApi.postHome(sid, scid);
     }
     try {
@@ -1777,9 +1864,18 @@
     try {
       if (_postgresStoryMode() && window.touchBroadcastApi) {
         const br = await window.touchBroadcastApi.getBroadcast(sid);
-        const prevPayload = br && br.ok && br.data && typeof br.data.payload === 'object' ? br.data.payload : {};
-        const nextPayload = Object.assign({}, prevPayload, { basemapEnvelope: env });
-        await window.touchBroadcastApi.patchBroadcast(sid, { payload: nextPayload });
+        if (br && br.ok && br.data) {
+          const prevPayload = typeof br.data.payload === 'object' ? br.data.payload : {};
+          const nextPayload = Object.assign({}, prevPayload, { basemapEnvelope: env });
+          await window.touchBroadcastApi.patchBroadcast(sid, { payload: nextPayload });
+        } else {
+          const bundle = await getBundle(sid);
+          if (bundle && typeof bundle === 'object') {
+            bundle.basemapEnvelope = env;
+            bundle.updatedAt = new Date().toISOString();
+            await saveBundle(bundle);
+          }
+        }
       } else {
         const bundle = await getBundle(sid);
         if (bundle && typeof bundle === 'object') {
@@ -1797,6 +1893,10 @@
       if (_postgresStoryMode() && window.touchBroadcastApi) {
         const lr = await window.touchBroadcastApi.listScenes(sid);
         sceneRows = lr && lr.ok && Array.isArray(lr.data) ? lr.data : [];
+        if (!sceneRows.length) {
+          const lr2 = await _fetchJson('/api/story-bundles/' + encodeURIComponent(sid) + '/scenes');
+          sceneRows = lr2 && lr2.ok && Array.isArray(lr2.data) ? lr2.data : [];
+        }
       } else {
         const lr = await _fetchJson('/api/story-bundles/' + encodeURIComponent(sid) + '/scenes');
         sceneRows = lr && lr.ok && Array.isArray(lr.data) ? lr.data : [];
@@ -1843,7 +1943,7 @@
     if (cb) return !!cb.checked;
     const st = window.TOUCH_CONFIG && window.TOUCH_CONFIG.stories;
     if (st && typeof st.lockBasemapPerStory === 'boolean') return !!st.lockBasemapPerStory;
-    return true;
+    return false;
   }
 
   function _renderBroadcastList(rows) {
@@ -2188,7 +2288,14 @@
     }
     if (_postgresStoryMode() && window.touchBroadcastApi) {
       const r = await window.touchBroadcastApi.listBroadcasts();
-      const rows = _stabilizeStoryOrder(r.ok && Array.isArray(r.data) ? r.data : []);
+      const fromDb = r.ok && Array.isArray(r.data) ? r.data : [];
+      let fileList = [];
+      try {
+        fileList = await listBundles();
+      } catch (_) {
+        fileList = [];
+      }
+      const rows = _stabilizeStoryOrder(_mergeFileOnlyIntoBroadcastRows(fromDb, fileList));
       _renderBroadcastList(rows);
       const expanded = Array.from(_expandedStoryIds);
       for (let i = 0; i < expanded.length; i++) {
@@ -2257,6 +2364,14 @@
               : 12;
         } else {
           window.__touchActiveBroadcastId = null;
+          try {
+            await getBundle(id);
+            window.__touchStoryVisibleSlots =
+              typeof window.TOUCH_getEffectiveMaxScenesPerStory === 'function'
+                ? window.TOUCH_getEffectiveMaxScenesPerStory()
+                : 12;
+            await _fileStoryApplyToolbarSlots(id);
+          } catch (_) {}
         }
       } else {
         try {
@@ -2385,7 +2500,10 @@
           try {
             const cr = await window.touchBroadcastApi.createBroadcast({
               name: name,
-              payload: { showLiveToolbarMarkers: false }
+              payload: {
+                showLiveToolbarMarkers: false,
+                basemapEnvelope: _captureBasemapEnvelope()
+              }
             });
             if (!cr.ok) {
               window.alert(_friendlyApiError(cr, 'Create failed', 'Login to create stories.'));
@@ -2405,6 +2523,10 @@
         createBtn.disabled = true;
         try {
           const displayName = name;
+          if (_storyDisplayNameExistsGlobally(displayName, '')) {
+            window.alert('A story with this name already exists. Choose a different name.');
+            return;
+          }
           const bundle = {
             touchStoryBundleVersion: BUNDLE_VERSION,
             id: _newBundleId(displayName),
@@ -2511,9 +2633,19 @@
         }
         const storyNameEl = sourceEl && sourceEl.closest('.scene-story-bundle-row')?.querySelector('.scene-story-bundle-row__name');
         const sceneNameEl = sourceEl && sourceEl.closest('.scene-story-tree-scene')?.querySelector('.scene-story-tree-scene-name');
+        const storySelEl = document.getElementById('scene-story-select');
+        const storyOptFromPanel =
+          storySelEl && String(storySelEl.value || '').trim() === String(storyId || '').trim()
+            ? storySelEl.selectedOptions && storySelEl.selectedOptions[0]
+            : null;
+        const storyNameResolved = storyNameEl
+          ? String(storyNameEl.textContent || '').trim()
+          : storyOptFromPanel
+            ? String(storyOptFromPanel.textContent || '').trim()
+            : String(storyId);
         window.__touchStorySceneEdit = {
           storyId: String(storyId),
-          storyName: storyNameEl ? String(storyNameEl.textContent || '').trim() : String(storyId),
+          storyName: storyNameResolved,
           sceneId: String(sceneId),
           sceneName: sceneNameEl ? String(sceneNameEl.textContent || '').trim() : String(gr.data.name || sceneId)
         };
@@ -2565,6 +2697,7 @@
         }
       };
       _openSceneByIdsHook = openSceneByIds;
+      if (window.storyBundleManager) window.storyBundleManager.openSceneByIds = openSceneByIds;
       const openStoryHomeOrClear = async (storyId, sourceEl) => {
         const sid = String(storyId || '').trim();
         if (!sid) return;
@@ -2573,6 +2706,14 @@
           if (_postgresStoryMode() && window.touchBroadcastApi && typeof window.touchBroadcastApi.listScenes === 'function') {
             const lr = await window.touchBroadcastApi.listScenes(sid);
             rows = lr && lr.ok && Array.isArray(lr.data) ? lr.data : [];
+            if (!rows.length) {
+              const r = await fetch('/api/story-bundles/' + encodeURIComponent(sid) + '/scenes', {
+                credentials: 'same-origin',
+                cache: 'no-store'
+              });
+              const data = await r.json().catch(() => []);
+              rows = r.ok && Array.isArray(data) ? data : [];
+            }
           } else {
             const r = await fetch('/api/story-bundles/' + encodeURIComponent(sid) + '/scenes', {
               credentials: 'same-origin',
@@ -2621,7 +2762,8 @@
         const ids = Array.from(rootEl.querySelectorAll('.scene-story-tree-scene[data-scene-id]'))
           .map((el) => String(el.getAttribute('data-scene-id') || '').trim())
           .filter(Boolean);
-        if (_postgresStoryMode() && window.touchBroadcastApi && typeof window.touchBroadcastApi.patchBroadcast === 'function') {
+        if (_postgresStoryMode() && window.touchBroadcastApi && typeof window.touchBroadcastApi.patchBroadcast === 'function'
+          && !_rowIsFileOnlyStory(sid)) {
           const pr = await window.touchBroadcastApi.patchBroadcast(sid, { scene_ids: ids });
           if (!pr || !pr.ok) return false;
         } else {
@@ -2828,6 +2970,35 @@
           if (action === 'active') {
             bcast.disabled = true;
             try {
+              if (_rowIsFileOnlyStory(id)) {
+                try {
+                  localStorage.setItem('touch_active_story_id', id);
+                } catch (_) {}
+                window.__touchActiveStoryId = id;
+                window.__touchActiveBroadcastId = null;
+                try {
+                  await getBundle(id);
+                  window.__touchStoryVisibleSlots =
+                    typeof window.TOUCH_getEffectiveMaxScenesPerStory === 'function'
+                      ? window.TOUCH_getEffectiveMaxScenesPerStory()
+                      : 12;
+                  await _fileStoryApplyToolbarSlots(id);
+                } catch (_) {}
+                const sm = window.storyManager;
+                if (sm) {
+                  if (typeof sm.loadSlots === 'function') await sm.loadSlots();
+                  if (typeof sm.loadHomeDefault === 'function') await sm.loadHomeDefault();
+                }
+                if (window.sceneManagerUi && typeof window.sceneManagerUi.refresh === 'function') {
+                  await window.sceneManagerUi.refresh();
+                }
+                const app = _appRef || window._appInstance;
+                if (app && typeof app._renderLocationSlotButtons === 'function') app._renderLocationSlotButtons();
+                if (app && typeof app._refreshSlotIndicators === 'function') app._refreshSlotIndicators(null);
+                await openStoryHomeOrClear(id, bcast);
+                await refreshList();
+                return;
+              }
               const r = await window.touchBroadcastApi.setActiveBroadcast(id);
               if (!r.ok) {
                 window.alert('Could not set active show');
@@ -2924,7 +3095,7 @@
               } else if (sm && typeof sm.buildFreshEmptyStoryPayload === 'function') {
                 payload = sm.buildFreshEmptyStoryPayload(String(name).trim());
               }
-              const cr = await window.touchBroadcastApi.createScene(id, {
+              const cr = await _createSceneByStory(id, {
                 name: String(name).trim(),
                 payload
               });
@@ -2952,10 +3123,19 @@
           }
           if (action === 'delete') {
             if (!(await _confirmDialog('Delete this show and all its scenes?'))) return;
-            const dr = await window.touchBroadcastApi.deleteBroadcast(id);
-            if (!dr.ok) {
-              window.alert('Delete failed');
-              return;
+            if (_rowIsFileOnlyStory(id)) {
+              try {
+                await deleteBundle(id);
+              } catch (e) {
+                window.alert('Delete failed');
+                return;
+              }
+            } else {
+              const dr = await window.touchBroadcastApi.deleteBroadcast(id);
+              if (!dr.ok) {
+                window.alert('Delete failed');
+                return;
+              }
             }
             _expandedStoryIds.delete(id);
             _bumpSceneCacheGen(id);
@@ -3026,6 +3206,11 @@
                   window.__touchStoryVisibleSlots = (typeof window.TOUCH_getEffectiveMaxScenesPerStory === 'function' ? window.TOUCH_getEffectiveMaxScenesPerStory() : 12);
                 } else {
                   window.__touchActiveBroadcastId = null;
+                  try {
+                    await getBundle(id);
+                    window.__touchStoryVisibleSlots = (typeof window.TOUCH_getEffectiveMaxScenesPerStory === 'function' ? window.TOUCH_getEffectiveMaxScenesPerStory() : 12);
+                    await _fileStoryApplyToolbarSlots(id);
+                  } catch (_) {}
                 }
               } else {
                 try {
@@ -3454,6 +3639,8 @@
   }
 
   window.storyBundleManager = {
+    /** Set in init() when Story Manager list is present — opens a scene by story + scene id (same as tree clicks). */
+    openSceneByIds: null,
     init,
     refreshList,
     buildBundleFromCurrent,
@@ -3463,6 +3650,8 @@
     applyBundle,
     saveCurrentEditedSceneFromMap,
     autoAssignNewSceneSlot,
+    /** Same snapshot as file-mode bundles: label colours, borders, telestration, extended LS keys. */
+    captureBasemapEnvelope: _captureBasemapEnvelope,
     syncActiveStoryBasemap,
     syncLegacySlotsFromBundle: _fileStoryApplyToolbarSlots,
     saveBundle,

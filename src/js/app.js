@@ -234,14 +234,26 @@ class BroadcastTelestrationApp {
   async initialize() {
     document.body.classList.add('touch-app-hydrating');
     try {
+      this._plainMapExploreEntry = this._computePlainMapExploreEntry();
       try {
-        const qs = new URLSearchParams(window.location.search || '');
-        if (qs.get('present') === '1') {
-          sessionStorage.setItem('touch_present_from_home', '1');
+        if (this._plainMapExploreEntry) {
+          try { sessionStorage.removeItem('touch_present_from_home'); } catch (_) {}
+          try { document.body.classList.remove('touch-presentation-from-home'); } catch (_) {}
+          try { document.documentElement.classList.remove('touch-layout-scene-edit'); } catch (_) {}
+          try { document.documentElement.classList.add('touch-map-explore-only'); } catch (_) {}
+        } else {
+          try { document.documentElement.classList.remove('touch-map-explore-only'); } catch (_) {}
+          const qs = new URLSearchParams(window.location.search || '');
+          if (qs.get('present') === '1') {
+            sessionStorage.setItem('touch_present_from_home', '1');
+          }
+          if (sessionStorage.getItem('touch_present_from_home') === '1') {
+            document.body.classList.add('touch-presentation-from-home');
+          }
         }
-        if (sessionStorage.getItem('touch_present_from_home') === '1') {
-          document.body.classList.add('touch-presentation-from-home');
-        }
+      } catch (_) {}
+      try {
+        this._syncTouchPresentationFromHomeBodyClass();
       } catch (_) {}
       try {
         if (typeof window.TOUCH_syncModularScenesSlotDom === 'function') {
@@ -275,9 +287,25 @@ class BroadcastTelestrationApp {
       this._schedulePersistedBasemapStyleReapply();
       this._initOnAirMinimap();
       this._initPresentationExitBar();
+      this._initMapExploreHomeBar();
     } finally {
       // Reveal startup-sensitive controls only after auth/storage hydration settles.
       document.body.classList.remove('touch-app-hydrating');
+      try {
+        if (typeof window.TOUCH_syncModularScenesSlotDom === 'function') {
+          window.TOUCH_syncModularScenesSlotDom();
+        }
+      } catch (_) {}
+      try {
+        if (typeof window.TOUCH_syncModularTelestrationDom === 'function') {
+          window.TOUCH_syncModularTelestrationDom();
+        }
+      } catch (_) {}
+      try {
+        if (typeof this.syncModularLeftPanelFromState === 'function') {
+          this.syncModularLeftPanelFromState();
+        }
+      } catch (_) {}
     }
   }
 
@@ -314,12 +342,58 @@ class BroadcastTelestrationApp {
   }
 
   /**
+   * True when this load should be map-only: no story / present / scene-edit in the URL, and we should
+   * clear stale "Ready to Present" session + last active story (e.g. Home "Open map").
+   * Refresh during Present keeps the session when referrer is still this basemap page.
+   */
+  _computePlainMapExploreEntry() {
+    try {
+      const qs = new URLSearchParams(window.location.search || '');
+      if (qs.get('account_bg') === '1') return false;
+      if (String(qs.get('storyId') || qs.get('activeStory') || '').trim()) return false;
+      if (qs.get('present') === '1') return false;
+      if (qs.get('layout') === 'scene-edit') return false;
+      if (qs.get('scene') === '1') return false;
+      if (String(qs.get('panel') || '').toLowerCase() === 'scene') return false;
+      // Ready-to-Present must win over ?explore=1 and "from home" — otherwise a bookmarked
+      // basemap?explore=1 clears the session and strips SCENES / markers chrome during Present.
+      try {
+        if (sessionStorage.getItem('touch_present_from_home') === '1') return false;
+      } catch (_) {}
+
+      if (qs.get('explore') === '1') return true;
+
+      try {
+        const ref = document.referrer || '';
+        const fromHome =
+          /\/pages\/home\.html/i.test(ref) ||
+          /(^|\/)home\.html/i.test(ref) ||
+          /\/home\/?(?:\?|#|$)/i.test(ref);
+        if (fromHome) return true;
+      } catch (_) {}
+
+      if (!document.referrer) return true;
+
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
    * Re-read persisted active story: PostgreSQL `user_active_story` (per user) or file-mode localStorage.
    * Does not clear server state on refresh; stale ids are cleared server-side only when the story no longer exists.
    */
   async _hydratePersistedActiveStory({ storiesUseDatabase, canWrite }) {
     window.__touchActiveBroadcastId = null;
     window.__touchActiveStoryId = null;
+    if (this._plainMapExploreEntry) {
+      try { localStorage.removeItem('touch_active_story_id'); } catch (_) {}
+      if (storiesUseDatabase && canWrite && window.touchBroadcastApi && typeof window.touchBroadcastApi.setActiveBroadcast === 'function') {
+        try { await window.touchBroadcastApi.setActiveBroadcast(null); } catch (_) {}
+      }
+      return;
+    }
     if (storiesUseDatabase && canWrite && window.touchBroadcastApi) {
       const api = window.touchBroadcastApi;
       try {
@@ -393,8 +467,16 @@ class BroadcastTelestrationApp {
       if (!raw) {
         try {
           const u = new URL(window.location.href);
+          let changed = false;
           if (u.searchParams.has('present')) {
             u.searchParams.delete('present');
+            changed = true;
+          }
+          if (u.searchParams.get('explore') === '1') {
+            u.searchParams.delete('explore');
+            changed = true;
+          }
+          if (changed) {
             window.history.replaceState({}, '', u.pathname + (u.search || '') + (u.hash || ''));
           }
         } catch (_) {}
@@ -420,6 +502,9 @@ class BroadcastTelestrationApp {
         localStorage.setItem('touch_active_story_id', raw);
       } catch (_) {}
       try {
+        this._touchStartupForceFirstScene = true;
+      } catch (_) {}
+      try {
         const u = new URL(window.location.href);
         u.searchParams.delete('storyId');
         u.searchParams.delete('activeStory');
@@ -436,20 +521,80 @@ class BroadcastTelestrationApp {
   }
 
   /**
-   * Basemap: always show Live + power (return to Story Build home).
-   * Ready to Present (?present=1) also sets touch-presentation-from-home for modular SCENES + locator layout.
+   * True when basemap was entered for Ready to Present (?present=1 / Story Build flow).
+   * Story name on the exit bar is shown only in this context — not when editing from Basemap with a
+   * persisted last-selected story (touch_active_story_id).
+   */
+  _isPresentationFromHomeSession() {
+    try {
+      return (
+        document.body.classList.contains('touch-presentation-from-home') ||
+        sessionStorage.getItem('touch_present_from_home') === '1'
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * Keep body.touch-presentation-from-home aligned with the present session so modular CSS and
+   * TOUCH_syncModularScenesSlotDom (presentHome) agree with the Live exit bar.
+   */
+  _syncTouchPresentationFromHomeBodyClass() {
+    try {
+      if (this._plainMapExploreEntry) return;
+      if (this._isPresentationFromHomeSession()) {
+        document.body.classList.add('touch-presentation-from-home');
+      }
+    } catch (_) {}
+  }
+
+  /**
+   * Live + power exit bar: only during Ready to Present (?present=1 / touch-presentation-from-home).
+   * Hidden for normal basemap editing and for login/settings background (`?account_bg=1` iframe).
    */
   _initPresentationExitBar() {
     try {
+      try {
+        this._syncTouchPresentationFromHomeBodyClass();
+      } catch (_) {}
+      let accountBg = false;
+      try {
+        accountBg = new URLSearchParams(window.location.search || '').get('account_bg') === '1';
+      } catch (_) {}
       const bar = document.getElementById('presentation-exit-bar');
       const btn = document.getElementById('presentation-exit-btn');
       if (!bar || !btn) return;
-      bar.hidden = false;
+      const show = !accountBg && this._isPresentationFromHomeSession();
+      bar.hidden = !show;
+      try {
+        if (typeof window.TOUCH_syncModularScenesSlotDom === 'function') {
+          window.TOUCH_syncModularScenesSlotDom();
+        }
+      } catch (_) {}
+      if (!show) return;
       if (!bar.dataset.touchPresentationExitWired) {
         bar.dataset.touchPresentationExitWired = '1';
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           try {
             sessionStorage.removeItem('touch_present_from_home');
+          } catch (_) {}
+          try {
+            document.body.classList.remove('touch-presentation-from-home');
+          } catch (_) {}
+          try {
+            window.__touchActiveStoryId = null;
+            window.__touchActiveBroadcastId = null;
+            localStorage.removeItem('touch_active_story_id');
+          } catch (_) {}
+          try {
+            if (
+              window.__touchStoriesUseDatabase &&
+              window.touchBroadcastApi &&
+              typeof window.touchBroadcastApi.setActiveBroadcast === 'function'
+            ) {
+              await window.touchBroadcastApi.setActiveBroadcast(null);
+            }
           } catch (_) {}
           window.location.href = '/pages/home.html';
         });
@@ -460,12 +605,35 @@ class BroadcastTelestrationApp {
     } catch (_) {}
   }
 
-  /** Show active story name above exit bar when id is known (GET /api/story-bundles/:id). */
+  /**
+   * Explore-only map (Home → Open map): show bottom-left “Back to home” — not the Live + power present bar.
+   */
+  _initMapExploreHomeBar() {
+    try {
+      let accountBg = false;
+      try {
+        accountBg = new URLSearchParams(window.location.search || '').get('account_bg') === '1';
+      } catch (_) {}
+      const bar = document.getElementById('map-explore-home-bar');
+      if (!bar) return;
+      const show =
+        !accountBg &&
+        (document.documentElement.classList.contains('touch-map-explore-only') || !!this._plainMapExploreEntry);
+      bar.hidden = !show;
+    } catch (_) {}
+  }
+
+  /** Show story name above exit bar only during Ready-to-Present session; requires active story id. */
   async _refreshPresentationExitStoryLabel() {
     try {
       const wrap = document.getElementById('presentation-exit-story-wrap');
       const el = document.getElementById('presentation-exit-story-label');
       if (!wrap || !el) return;
+      if (!this._isPresentationFromHomeSession()) {
+        wrap.hidden = true;
+        el.textContent = '';
+        return;
+      }
       const sid = String(
         window.__touchActiveBroadcastId || window.__touchActiveStoryId || ''
       ).trim();
@@ -489,6 +657,13 @@ class BroadcastTelestrationApp {
       wrap.hidden = false;
     } catch (_) {
       try {
+        if (!this._isPresentationFromHomeSession()) {
+          const wrap = document.getElementById('presentation-exit-story-wrap');
+          const el = document.getElementById('presentation-exit-story-label');
+          if (wrap) wrap.hidden = true;
+          if (el) el.textContent = '';
+          return;
+        }
         const wrap = document.getElementById('presentation-exit-story-wrap');
         const el = document.getElementById('presentation-exit-story-label');
         const sid = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
@@ -587,10 +762,56 @@ class BroadcastTelestrationApp {
         } else {
           try { delete window.__touchUserMaxScenesPerStory; } catch (_) {}
         }
+        try { window.__touchFileAuthMode = false; } catch (_) {}
+      } else if (j && j.fileAuthMode && j.authAvailable) {
+        document.body.classList.add('touch-db-stories');
+        window.__touchStoriesUseDatabase = false;
+        try { window.__touchFileAuthMode = true; } catch (_) {}
+        window.__touchAuthenticated = !!j.authenticated;
+        try {
+          if (window.TOUCH_CONFIG && window.TOUCH_CONFIG.stories) window.TOUCH_CONFIG.stories.postgresMode = false;
+        } catch (_) {}
+        try { delete window.__touchUserMaxScenesPerStory; } catch (_) {}
+        const canWrite = !!j.authenticated;
+        sm.setCanWritePresets(canWrite);
+        await this._hydratePersistedActiveStory({ storiesUseDatabase: false, canWrite });
+        await this._applyActiveStoryFromUrlQuery();
+        try {
+          if (typeof sm.loadSlots === 'function') await sm.loadSlots();
+          if (typeof sm.loadHomeDefault === 'function') await sm.loadHomeDefault();
+        } catch (_) {}
+        try {
+          if (typeof this._renderLocationSlotButtons === 'function') this._renderLocationSlotButtons();
+        } catch (_) {}
+        try {
+          if (window.sceneManagerUi && typeof window.sceneManagerUi.init === 'function') window.sceneManagerUi.init();
+          if (window.sceneManagerUi && typeof window.sceneManagerUi.refresh === 'function') await window.sceneManagerUi.refresh();
+        } catch (_) {}
+        try {
+          if (window.storyBundleManager && typeof window.storyBundleManager.refreshList === 'function') {
+            await window.storyBundleManager.refreshList();
+          }
+        } catch (_) {}
+        this._syncScenePanelCopyForStorageMode(true);
+        if (logoutBtn) logoutBtn.style.display = (canWrite && !!j.user) ? 'block' : 'none';
+        if (sceneAuthWrap) sceneAuthWrap.hidden = false;
+        if (sceneLoginLink) sceneLoginLink.style.display = canWrite ? 'none' : 'inline-flex';
+        if (sceneLogoutBtn) sceneLogoutBtn.style.display = canWrite ? 'inline-flex' : 'none';
+        if (sceneUserChip) {
+          if (canWrite && j.user) {
+            const raw = String(j.user.displayName || j.user.email || '').trim();
+            sceneUserChip.textContent = raw ? this._t('signedInAs', { name: raw }) : this._t('signedIn');
+            sceneUserChip.hidden = false;
+          } else {
+            sceneUserChip.hidden = true;
+            sceneUserChip.textContent = '';
+          }
+        }
       } else {
         document.body.classList.remove('touch-db-stories');
         window.__touchStoriesUseDatabase = false;
         window.__touchAuthenticated = false;
+        try { window.__touchFileAuthMode = false; } catch (_) {}
         try { delete window.__touchUserMaxScenesPerStory; } catch (_) {}
         await this._hydratePersistedActiveStory({ storiesUseDatabase: false, canWrite: true });
         await this._applyActiveStoryFromUrlQuery();
@@ -631,6 +852,7 @@ class BroadcastTelestrationApp {
       document.body.classList.remove('touch-db-stories');
       window.__touchStoriesUseDatabase = false;
       window.__touchAuthenticated = false;
+      try { window.__touchFileAuthMode = false; } catch (_) {}
       try { delete window.__touchUserMaxScenesPerStory; } catch (_) {}
       window.__touchActiveBroadcastId = null;
       window.__touchActiveStoryId = null;
@@ -814,6 +1036,24 @@ class BroadcastTelestrationApp {
         if (typeof this.updateZoomControlsPosition === 'function') this.updateZoomControlsPosition();
       });
     });
+  }
+
+  /**
+   * Story workspace URLs (?layout=scene-edit, ?scene=1, ?panel=scene) dock the Scene panel on the LEFT
+   * (scene-edit-layout.css). Closing the panel removes touch-layout-scene-edit for presentation-style map;
+   * re-opening must restore the class from the URL so the panel docks left again (e.g. Debug "Open Scene Panel").
+   */
+  _ensureStoryWorkspaceLayoutClassFromUrl() {
+    try {
+      const qs = new URLSearchParams(window.location.search || '');
+      const inStoryWorkspace =
+        qs.get('layout') === 'scene-edit' ||
+        qs.get('scene') === '1' ||
+        String(qs.get('panel') || '').toLowerCase() === 'scene';
+      if (inStoryWorkspace) {
+        document.documentElement.classList.add('touch-layout-scene-edit');
+      }
+    } catch (_) {}
   }
 
   /**
@@ -1133,6 +1373,9 @@ class BroadcastTelestrationApp {
   _notifySceneContextChanged() {
     this._syncActiveSceneSelectorsFromMapState();
     this._updateStorySceneActiveIndicator();
+    if (typeof this._renderToolbarActiveStoryScenes === 'function') {
+      this._renderToolbarActiveStoryScenes().catch(() => {});
+    }
     if (this._storyContextRefreshTimer) clearTimeout(this._storyContextRefreshTimer);
     this._storyContextRefreshTimer = setTimeout(() => {
       try {
@@ -1173,7 +1416,7 @@ class BroadcastTelestrationApp {
     if (cb) return !!cb.checked;
     const st = window.TOUCH_CONFIG && window.TOUCH_CONFIG.stories;
     if (st && typeof st.lockBasemapPerStory === 'boolean') return !!st.lockBasemapPerStory;
-    return true;
+    return false;
   }
 
   async _confirmDialog(message, title) {
@@ -1498,24 +1741,10 @@ class BroadcastTelestrationApp {
   }
 
   _getSceneEditLockButtons() {
-    const smLock = window.storyManager;
-    const toolbarInScenes = !!(smLock && typeof smLock.showLiveToolbarMarkersEffective === 'function'
-      && smLock.showLiveToolbarMarkersEffective());
-    const ids = [
-      // Mutating tools
-      'tool-draw', 'tool-arrow', 'tool-region', 'tool-ruler', 'tool-polyregion', 'tool-patharrow',
-      'tool-circle_solid', 'tool-circle_hollow', 'tool-square', 'tool-square_hollow'
-    ];
-    const mapSvgIds = Array.isArray(window.TOUCH_MAP_SVG_TOOLBAR_IDS) ? window.TOUCH_MAP_SVG_TOOLBAR_IDS : [];
-    // Map icon slots: locked during Scene edit unless basemap “toolbar markers in scenes” is on.
-    if (!toolbarInScenes) {
-      ids.push(...mapSvgIds);
-    }
-    ids.push(
-      // External mutating panel entry points (map-style-btn excluded so user can always switch Dark/Light/Basemap/Sat)
-      'poi-btn', 'label-colors-btn'
-    );
-    return ids.map(id => document.getElementById(id)).filter(Boolean);
+    // Scene panel is open in edit mode: keep toolbar map markers + telestration usable (story/scene workflow).
+    // Only gate duplicate floating panels that mirror Scene content (POI / label table).
+    // (Previously we also disabled tool-draw… and map-svg-* unless showLiveToolbarMarkers — that greyed out the whole strip.)
+    return ['poi-btn', 'label-colors-btn'].map((id) => document.getElementById(id)).filter(Boolean);
   }
 
   _updateSceneEditToolbarLock() {
@@ -1538,24 +1767,6 @@ class BroadcastTelestrationApp {
         delete btn.dataset.lockPrevTitle;
       }
     });
-    // When toolbar markers are scene-owned, they are not in the lock list; clear stale lock-* when re-enabling
-    // (must run even if Scene edit lock is active — those buttons are omitted from the list so the main loop skips them).
-    const smUnlock = window.storyManager;
-    const toolbarInScenesUnlock = !!(smUnlock && typeof smUnlock.showLiveToolbarMarkersEffective === 'function'
-      && smUnlock.showLiveToolbarMarkersEffective());
-    if (toolbarInScenesUnlock) {
-      const mapSvgIds = Array.isArray(window.TOUCH_MAP_SVG_TOOLBAR_IDS) ? window.TOUCH_MAP_SVG_TOOLBAR_IDS : [];
-      mapSvgIds.forEach((id) => {
-        const b = document.getElementById(id);
-        if (!b || b.dataset.lockPrevDisabled === undefined) return;
-        const prev = b.dataset.lockPrevDisabled === '1';
-        b.disabled = prev;
-        b.removeAttribute('aria-disabled');
-        if (b.dataset.lockPrevTitle != null) b.title = b.dataset.lockPrevTitle;
-        delete b.dataset.lockPrevDisabled;
-        delete b.dataset.lockPrevTitle;
-      });
-    }
     if (typeof this._updateOnAirToolbarRestrictions === 'function') this._updateOnAirToolbarRestrictions();
   }
 
@@ -2532,6 +2743,7 @@ class BroadcastTelestrationApp {
 
     // Make toolbar draggable with multitouch support
     this.setupDraggableToolbar();
+    this._migrateModularPanelFloatState();
 
     // Label colour picker panel
     this.initializeLabelColorPicker();
@@ -3145,6 +3357,9 @@ class BroadcastTelestrationApp {
     };
 
     const openScenePanel = (tabName) => {
+      if (typeof this._ensureStoryWorkspaceLayoutClassFromUrl === 'function') {
+        this._ensureStoryWorkspaceLayoutClassFromUrl();
+      }
       movePanels();
       scenePanel.style.left = '';
       scenePanel.style.top = '';
@@ -3177,6 +3392,8 @@ class BroadcastTelestrationApp {
     };
     const closeScenePanel = () => {
       const finishClose = () => {
+        const wasSceneEditWorkspace = document.documentElement.classList.contains('touch-layout-scene-edit');
+        const visitedSceneMakerThisPanel = !!this._sceneScenemakerVisitedThisPanel;
         document.documentElement.classList.remove('scene-panel-open');
         scenePanel.style.left = '';
         scenePanel.style.top = '';
@@ -3206,6 +3423,58 @@ class BroadcastTelestrationApp {
         this._setBroadcastMode('onair');
         this._updateSceneEditToolbarLock();
         if (typeof this._syncMapLayoutForScenePanel === 'function') this._syncMapLayoutForScenePanel();
+        // Story workspace (?layout=scene-edit) or Scene Maker tab visit: closing → Ready to Present (Live + power bar).
+        let accountBgClose = false;
+        try {
+          accountBgClose = new URLSearchParams(window.location.search || '').get('account_bg') === '1';
+        } catch (_) {}
+        const enterPresentationAfterScenePanel =
+          (wasSceneEditWorkspace || visitedSceneMakerThisPanel) &&
+          !this._plainMapExploreEntry &&
+          !accountBgClose;
+        if (enterPresentationAfterScenePanel) {
+          try {
+            sessionStorage.setItem('touch_present_from_home', '1');
+            document.body.classList.add('touch-presentation-from-home');
+            document.documentElement.classList.remove('touch-layout-scene-edit');
+          } catch (_) {}
+          try {
+            if (typeof window.TOUCH_syncModularScenesSlotDom === 'function') window.TOUCH_syncModularScenesSlotDom();
+          } catch (_) {}
+          try {
+            if (typeof this._refreshPresentationExitStoryLabel === 'function') this._refreshPresentationExitStoryLabel();
+          } catch (_) {}
+          try {
+            if (typeof this._renderToolbarActiveStoryScenes === 'function') this._renderToolbarActiveStoryScenes().catch(() => {});
+          } catch (_) {}
+          try {
+            const u = new URL(window.location.href);
+            let changed = false;
+            if (u.searchParams.get('layout') === 'scene-edit') {
+              u.searchParams.delete('layout');
+              changed = true;
+            }
+            if (u.searchParams.get('scene') === '1') {
+              u.searchParams.delete('scene');
+              changed = true;
+            }
+            if (changed) {
+              window.history.replaceState({}, '', u.pathname + (u.search || '') + (u.hash || ''));
+            }
+          } catch (_) {}
+          try {
+            if (typeof this._initPresentationExitBar === 'function') this._initPresentationExitBar();
+          } catch (_) {}
+          try {
+            if (typeof this._initMapExploreHomeBar === 'function') this._initMapExploreHomeBar();
+          } catch (_) {}
+          try {
+            const app = this;
+            if (typeof app.updateZoomControlsPosition === 'function') {
+              requestAnimationFrame(() => app.updateZoomControlsPosition());
+            }
+          } catch (_) {}
+        }
       };
       const doClose = () => {
         const lockStoryBasemap = (typeof this._isStoryBasemapLockEnabled === 'function')
@@ -3352,6 +3621,34 @@ class BroadcastTelestrationApp {
     if (window.storyBundleManager && typeof window.storyBundleManager.init === 'function') {
       window.storyBundleManager.init(this);
     }
+    try {
+      if (typeof this._renderToolbarActiveStoryScenes === 'function') {
+        setTimeout(() => this._renderToolbarActiveStoryScenes().catch(() => {}), 0);
+      }
+    } catch (_) {}
+    try {
+      const qs = new URLSearchParams(window.location.search || '');
+      const wantScene = qs.get('scene') === '1' || qs.get('panel') === 'scene';
+      if (wantScene && typeof this.openScenePanel === 'function') {
+        const tab = String(qs.get('sceneTab') || 'storymanager').toLowerCase();
+        setTimeout(() => {
+          try {
+            this.openScenePanel(tab);
+          } catch (_) {}
+        }, 0);
+      }
+      if (qs.get('layout') === 'scene-edit') {
+        const dohaMs = 1200;
+        setTimeout(() => {
+          try {
+            const mc = this.mapCore;
+            if (mc && typeof mc.flyToLocation === 'function') {
+              mc.flyToLocation(25.285, 51.531, 11.25);
+            }
+          } catch (_) {}
+        }, dohaMs);
+      }
+    } catch (_) {}
     document.getElementById('scene-maker-btn-saveas')?.addEventListener('click', () => {
       if (typeof this._pmShowSaveModal === 'function') this._pmShowSaveModal(null);
     });
@@ -3368,7 +3665,7 @@ class BroadcastTelestrationApp {
       if (lockStoryBasemapCb) return !!lockStoryBasemapCb.checked;
       const st = window.TOUCH_CONFIG && window.TOUCH_CONFIG.stories;
       if (st && typeof st.lockBasemapPerStory === 'boolean') return !!st.lockBasemapPerStory;
-      return true;
+      return false;
     };
     if (lockStoryBasemapCb) {
       lockStoryBasemapCb.checked = isStoryBasemapLockEnabled();
@@ -5167,19 +5464,6 @@ class BroadcastTelestrationApp {
         }
       } catch (_) {}
     }
-
-    try {
-      const qs = new URLSearchParams(window.location.search || '');
-      const wantScene = qs.get('scene') === '1' || qs.get('panel') === 'scene';
-      if (wantScene && typeof this.openScenePanel === 'function') {
-        const tab = String(qs.get('sceneTab') || 'storymanager').toLowerCase();
-        setTimeout(() => {
-          try {
-            this.openScenePanel(tab);
-          } catch (_) {}
-        }, 0);
-      }
-    } catch (_) {}
   }
 
   /** @deprecated Scene panel is viewport-docked; kept for callers that still invoke it. */
@@ -5284,6 +5568,113 @@ class BroadcastTelestrationApp {
     if (locGrid) locGrid.classList.toggle('has-toolbar-scenes', assigned.length > 0);
   }
 
+  /**
+   * List scenes of the active story in the modular SCENES card (story-edit workspace or Ready-to-Present).
+   */
+  async _renderToolbarActiveStoryScenes() {
+    const root = document.getElementById('toolbar-active-story-scenes');
+    if (!root) return;
+    let sceneEdit = false;
+    try {
+      sceneEdit = document.documentElement.classList.contains('touch-layout-scene-edit');
+    } catch (_) {}
+    /* Scene list lives in the SCENES card for story-edit *and* Ready-to-Present (panel closed). */
+    let presentHomeList = false;
+    try {
+      presentHomeList = typeof this._isPresentationFromHomeSession === 'function' && this._isPresentationFromHomeSession();
+    } catch (_) {}
+    if (!sceneEdit && !presentHomeList) {
+      root.innerHTML = '';
+      root.hidden = true;
+      return;
+    }
+    try {
+      if (typeof window.TOUCH_syncModularScenesSlotDom === 'function') window.TOUCH_syncModularScenesSlotDom();
+    } catch (_) {}
+
+    const gen = (this._toolbarStoryScenesGen = (this._toolbarStoryScenesGen || 0) + 1);
+    root.hidden = false;
+
+    const storyId = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
+    const sm = window.storyManager;
+    const activeSceneId = sm && typeof sm.getActiveId === 'function' ? String(sm.getActiveId() || '').trim() : '';
+
+    const fetchRows = async () => {
+      if (!storyId) return [];
+      if (window.__touchStoriesUseDatabase && window.touchBroadcastApi && typeof window.touchBroadcastApi.listScenes === 'function') {
+        const r = await window.touchBroadcastApi.listScenes(storyId);
+        let rows = r && r.ok && Array.isArray(r.data)
+          ? r.data.map((x) => ({ id: String(x.id), name: String(x.name || x.id) }))
+          : [];
+        if (!rows.length) {
+          const fr = await fetch('/api/story-bundles/' + encodeURIComponent(storyId) + '/scenes', {
+            credentials: 'same-origin',
+            cache: 'no-store'
+          });
+          const data = await fr.json().catch(() => []);
+          rows = Array.isArray(data) ? data.map((x) => ({ id: String(x.id), name: String(x.name || x.id) })) : [];
+        }
+        return rows;
+      }
+      const r = await fetch('/api/story-bundles/' + encodeURIComponent(storyId) + '/scenes', {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      const data = await r.json().catch(() => []);
+      return Array.isArray(data) ? data.map((x) => ({ id: String(x.id), name: String(x.name || x.id) })) : [];
+    };
+
+    let rows;
+    try {
+      rows = await fetchRows();
+    } catch (_) {
+      rows = [];
+    }
+    if (gen !== this._toolbarStoryScenesGen) return;
+
+    const seenSceneIds = new Set();
+    rows = rows.filter((r) => {
+      const id = String(r && r.id || '').trim();
+      if (!id || seenSceneIds.has(id)) return false;
+      seenSceneIds.add(id);
+      return true;
+    });
+
+    if (!storyId) {
+      root.innerHTML = '<div class="toolbar-active-story-scenes__hint">No active story — use Story Manager.</div>';
+      return;
+    }
+    if (!rows.length) {
+      root.innerHTML = '<div class="toolbar-active-story-scenes__hint">No scenes yet — add scenes in Story Manager.</div>';
+      return;
+    }
+
+    root.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    rows.forEach((row) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toolbar-story-scene-btn';
+      if (String(row.id) === activeSceneId) btn.classList.add('toolbar-story-scene-btn--active');
+      btn.textContent = row.name || row.id;
+      btn.setAttribute('aria-pressed', String(row.id) === activeSceneId ? 'true' : 'false');
+      btn.setAttribute('aria-label', 'Open scene ' + (row.name || row.id));
+      btn.addEventListener('click', async () => {
+        const open = window.storyBundleManager && typeof window.storyBundleManager.openSceneByIds === 'function'
+          ? window.storyBundleManager.openSceneByIds
+          : null;
+        if (open) {
+          await open(storyId, row.id, btn, false);
+        }
+        if (typeof this._renderToolbarActiveStoryScenes === 'function') {
+          this._renderToolbarActiveStoryScenes().catch(() => {});
+        }
+      });
+      frag.appendChild(btn);
+    });
+    root.appendChild(frag);
+  }
+
   // ── Slot indicator helpers ───────────────────────────────────────────────────
   // Update preset buttons: show full preset name (small, up to 2 lines). Light by default,
   // dark only for the currently active slot.
@@ -5332,6 +5723,21 @@ class BroadcastTelestrationApp {
       // Only the active slot is dark; all others are light
       btn.classList.toggle('loc-btn--active', slotN === resolvedActiveSlot);
     });
+    try {
+      let ph = false;
+      try {
+        ph = typeof this._isPresentationFromHomeSession === 'function' && this._isPresentationFromHomeSession();
+      } catch (_) {}
+      if (
+        (document.documentElement.classList.contains('touch-layout-scene-edit') || ph) &&
+        typeof this._renderToolbarActiveStoryScenes === 'function'
+      ) {
+        clearTimeout(this._toolbarStoryScenesDebounceTimer);
+        this._toolbarStoryScenesDebounceTimer = setTimeout(() => {
+          this._renderToolbarActiveStoryScenes().catch(() => {});
+        }, 120);
+      }
+    } catch (_) {}
   }
 
   // Open a floating scene-picker anchored to a toolbar location button
@@ -5430,14 +5836,49 @@ class BroadcastTelestrationApp {
       closeAccountModal();
       const rawHash = typeof hash === 'string' ? hash.replace(/^#/, '').trim() : '';
       if (rawHash === 'register') {
-        window.location.assign('/login.html#register');
+        (async () => {
+          try {
+            const r = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+            const me = await r.json().catch(() => ({}));
+            if (!me.authAvailable) {
+              window.location.replace('/pages/home.html');
+              return;
+            }
+          } catch (_) {}
+          window.location.assign('/login.html#register');
+        })();
         return;
       }
       // Password / TOTP / profile: full settings page — no iframe.
       if (rawHash && rawHash !== 'login') {
-        window.location.assign('/settings.html#' + rawHash);
+        (async () => {
+          try {
+            const r = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+            const me = await r.json().catch(() => ({}));
+            if (!me.authAvailable) {
+              window.location.replace('/pages/home.html');
+              return;
+            }
+            if (me.fileAuthMode) {
+              window.location.replace('/pages/login.html');
+              return;
+            }
+          } catch (_) {}
+          window.location.assign('/settings.html#' + rawHash);
+        })();
         return;
       }
+
+      (async () => {
+        let me = {};
+        try {
+          const r = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+          me = await r.json().catch(() => ({}));
+        } catch (_) {
+          return;
+        }
+        if (!me.authAvailable) return;
+        if (me.authenticated && me.user) return;
 
       const shell = document.createElement('div');
       shell.className = 'touch-inline-login-shell';
@@ -5453,15 +5894,15 @@ class BroadcastTelestrationApp {
 
       const titleRow = document.createElement('div');
       titleRow.className = 'touch-inline-login-title-row';
-      const bugImg = document.createElement('img');
-      bugImg.src = '/AJ_Bug.svg';
-      bugImg.alt = '';
-      bugImg.className = 'touch-brand-bug-img';
-      bugImg.width = 40;
-      bugImg.height = 40;
+      const moiLogo = document.createElement('img');
+      moiLogo.src = '/logos/moi-primary.svg';
+      moiLogo.alt = 'Ministry of Interior';
+      moiLogo.className = 'touch-brand-moi-img';
+      moiLogo.width = 141;
+      moiLogo.height = 41;
       const title = document.createElement('h1');
       title.textContent = 'Account';
-      titleRow.appendChild(bugImg);
+      titleRow.appendChild(moiLogo);
       titleRow.appendChild(title);
 
       const hint = document.createElement('p');
@@ -5634,34 +6075,16 @@ class BroadcastTelestrationApp {
       _accountModalEl = shell;
       document.body.style.overflow = 'hidden';
 
-      (async () => {
-        try {
-          const r = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
-          const me = await r.json().catch(() => ({}));
-          if (me.authenticated && me.user) {
-            closeAccountModal();
-            return;
-          }
-          if (!me.storiesUseDatabase) {
-            hint.textContent = 'This server does not use account sign-in for stories.';
-            msgEl.textContent = '';
-            emailEl.disabled = true;
-            passEl.disabled = true;
-            totpEl.disabled = true;
-            submitBtn.disabled = true;
-            tabSignIn.disabled = true;
-            tabRegister.disabled = true;
-            return;
-          }
-          const reqTotp = !!(me.auth && me.auth.totpRequiredDuringLogin);
-          totpWrap.classList.toggle('hidden', !reqTotp);
-          if (me.signupDisabled) tabRegister.style.display = 'none';
-        } catch (_) {
-          msgEl.textContent = 'Could not reach server.';
-        }
-        try {
-          emailEl.focus();
-        } catch (_) {}
+      try {
+        const reqTotp = !!(me.auth && me.auth.totpRequiredDuringLogin);
+        totpWrap.classList.toggle('hidden', !reqTotp);
+        if (me.signupDisabled) tabRegister.style.display = 'none';
+      } catch (_) {
+        msgEl.textContent = 'Could not reach server.';
+      }
+      try {
+        emailEl.focus();
+      } catch (_) {}
       })();
     };
     const closeSceneUserMenu = () => {
@@ -7286,7 +7709,7 @@ class BroadcastTelestrationApp {
     const forceSceneSaveAs = !!(sceneSaveOpts && sceneSaveOpts.forceSceneSaveAs);
     const sceneSaveAsMode = !!(forceSceneSaveAs || implicitStoryIdForSave);
     const initialName = sceneSaveAsMode
-      ? 'Scene'
+      ? ''
       : (existingMeta ? (existingMeta.name || '') + ' copy' : '');
     modal.innerHTML =
       '<div class="sm-save-title">' + (existingMeta ? tr('Save As Copy', 'حفظ كنسخة') : tr('New Scene Name', 'اسم المشهد الجديد')) + '</div>' +
@@ -7398,15 +7821,42 @@ class BroadcastTelestrationApp {
           try {
             let createdId = '';
             if (window.__touchStoriesUseDatabase && window.touchBroadcastApi && typeof window.touchBroadcastApi.createBroadcast === 'function') {
+              const cap = window.storyBundleManager && typeof window.storyBundleManager.captureBasemapEnvelope === 'function'
+                ? window.storyBundleManager.captureBasemapEnvelope()
+                : { touchBasemapSettings: {}, extendedLocalStorage: {} };
               const cr = await window.touchBroadcastApi.createBroadcast({
                 name: displayName,
-                payload: { showLiveToolbarMarkers: false }
+                payload: {
+                  showLiveToolbarMarkers: false,
+                  basemapEnvelope: cap
+                }
               });
               if (!cr || !cr.ok) throw new Error((cr && cr.data && cr.data.error) || 'Create failed');
               createdId = String((cr.data && cr.data.id) || '').trim();
             } else {
+              const rowsForDup = await loadStoryRows();
+              const wantName = String(displayName || '')
+                .trim()
+                .toLowerCase();
+              if (
+                wantName &&
+                rowsForDup.some((row) => String(row && row.name != null ? row.name : '')
+                  .trim()
+                  .toLowerCase() === wantName)
+              ) {
+                throw new Error(
+                  tr(
+                    'A story with this name already exists. Choose a different name.',
+                    'توجد قصة بهذا الاسم بالفعل. اختر اسماً مختلفاً.'
+                  )
+                );
+              }
               const safeStem = displayName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'story';
               const id = safeStem + '_' + Date.now().toString(36);
+              const env =
+                window.storyBundleManager && typeof window.storyBundleManager.captureBasemapEnvelope === 'function'
+                  ? window.storyBundleManager.captureBasemapEnvelope()
+                  : { touchBasemapSettings: {}, extendedLocalStorage: {} };
               const bundle = {
                 touchStoryBundleVersion: 1,
                 id,
@@ -7415,7 +7865,7 @@ class BroadcastTelestrationApp {
                 updatedAt: new Date().toISOString(),
                 sceneIds: [],
                 homeSceneId: null,
-                basemapEnvelope: {},
+                basemapEnvelope: env,
                 showLiveToolbarMarkers: false,
                 home: null,
                 slots: Array.from({ length: 12 }, () => null)
@@ -8079,7 +8529,18 @@ class BroadcastTelestrationApp {
 
   async _goToHomePresetOnStartup() {
     const mapCfg = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
-    if (mapCfg && mapCfg.startupFlyToHomePreset === false) return;
+    const cfgStartupOff = mapCfg && mapCfg.startupFlyToHomePreset === false;
+    let presentFromHome = false;
+    try {
+      presentFromHome =
+        sessionStorage.getItem('touch_present_from_home') === '1' ||
+        (document.body && document.body.classList.contains('touch-presentation-from-home'));
+    } catch (_) {}
+    const forceFirstScene =
+      !!this._touchStartupForceFirstScene ||
+      presentFromHome ||
+      (mapCfg && mapCfg.startupFlyToHomePreset === true);
+    if (cfgStartupOff && !forceFirstScene) return;
     const sm = window.storyManager;
     if (!sm || typeof sm.applyStory !== 'function') return;
     const activeStoryId = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
@@ -8129,6 +8590,10 @@ class BroadcastTelestrationApp {
       }
     } catch (e) {
       console.warn('[App] startup first scene:', e);
+    } finally {
+      try {
+        this._touchStartupForceFirstScene = false;
+      } catch (_) {}
     }
   }
 
@@ -9241,6 +9706,23 @@ class BroadcastTelestrationApp {
           delete s.basemapLabelOffsets;
         }
       }
+      try {
+        const rawPrev = localStorage.getItem(BASEMAP_SETTINGS_KEY);
+        if (rawPrev) {
+          const prev = JSON.parse(rawPrev);
+          const purl =
+            prev &&
+            prev.basemap &&
+            typeof prev.basemap.mapboxStyleUrl === 'string'
+              ? prev.basemap.mapboxStyleUrl.trim()
+              : '';
+          if (baseType === 'basemap' && purl) {
+            s.basemap.mapboxStyleUrl = purl;
+          } else if (baseType !== 'basemap' && s.basemap) {
+            delete s.basemap.mapboxStyleUrl;
+          }
+        }
+      } catch (_) {}
       return s;
     };
     const applyBasemapSettings = (settings, opts) => {
@@ -9995,15 +10477,13 @@ class BroadcastTelestrationApp {
       templateModalDuplicateSource = srcTpl;
       if (tplModalTitleEl) tplModalTitleEl.textContent = tplT('basemapTemplateDuplicateModalTitle', 'Save a copy to my templates');
       if (!tplModal || !tplNameInp) return;
-      const base = String(srcTpl.name || '').trim() || 'Template';
-      tplNameInp.value = tplT('basemapTemplateCopyOfPrefix', 'Copy of ') + base;
+      tplNameInp.value = '';
       applyIncludeToModalCheckboxes(srcTpl.include || {});
       const sh = document.getElementById('scene-basemap-tpl-shared');
       if (sh) sh.checked = false;
       syncTplSharedWrapVisibility();
       tplModal.hidden = false;
       tplNameInp.focus();
-      tplNameInp.select();
     };
     const closeTplModal = () => {
       resetTplModalChrome();
@@ -10449,6 +10929,44 @@ class BroadcastTelestrationApp {
     
     // Set initial cursor style
     toolbar.style.cursor = 'grab';
+  }
+
+  /**
+   * Modular markers/SCENES panels used to be draggable (grip + localStorage). That flow left panels
+   * floating off-screen or invisible on touch until site data was cleared. Drag was removed; strip any
+   * leftover float state and persisted positions (localStorage, not cookies).
+   */
+  _migrateModularPanelFloatState() {
+    if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+    try {
+      localStorage.removeItem('touch_modular_panel_pos_markers');
+      localStorage.removeItem('touch_modular_panel_pos_scenes');
+    } catch (_) {}
+    ['touch-modular-markers-panel', 'touch-modular-scenes-panel'].forEach((id) => {
+      const panel = document.getElementById(id);
+      if (!panel) return;
+      panel.classList.remove('touch-modular-drag-panel--floating');
+      panel.style.left = '';
+      panel.style.top = '';
+      panel.style.width = '';
+      panel.style.right = '';
+      panel.style.bottom = '';
+      const td = panel.closest('td');
+      if (td) td.classList.remove('touch-modular-td--floated');
+    });
+    try {
+      if (typeof window.TOUCH_relocateZoomForToolbarLayout === 'function') {
+        window.TOUCH_relocateZoomForToolbarLayout();
+      }
+    } catch (_) {}
+    requestAnimationFrame(() => {
+      try {
+        if (typeof this.updateZoomControlsPosition === 'function') this.updateZoomControlsPosition();
+      } catch (_) {}
+      try {
+        if (typeof this._syncMapLayoutForScenePanel === 'function') this._syncMapLayoutForScenePanel();
+      } catch (_) {}
+    });
   }
 
   clearAll() {

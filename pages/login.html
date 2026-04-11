@@ -49,7 +49,7 @@
     }
     .account-title-row { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; }
     .account-title-row h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 0.02em; }
-    .account-brand-bug { display: block; width: 40px; height: 40px; flex-shrink: 0; object-fit: contain; }
+    .account-brand-moi { display: block; height: 40px; width: auto; max-width: 200px; flex-shrink: 0; object-fit: contain; }
     h1 { margin: 0 0 8px; font-size: 24px; font-weight: 800; letter-spacing: 0.02em; }
     h2 { margin: 0 0 10px; font-size: 19px; font-weight: 700; }
     p { margin: 0 0 10px; font-size: 13px; color: #333; }
@@ -122,7 +122,6 @@
     }
     body.embed-mode #back-to-map-link { display: none !important; }
     body.embed-mode h1 { font-size: 20px; margin-bottom: 4px; }
-    body.embed-mode #mode-hint { font-size: 12px; margin-bottom: 8px; color: #444; }
     .totp-box { border: 2px solid #111; padding: 12px; margin-top: 10px; background: #fff; }
     .totp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
     .totp-head-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
@@ -141,6 +140,7 @@
       display: none !important;
     }
   </style>
+  <script src="/src/js/config.js"></script>
 </head>
 <body>
   <script>
@@ -155,10 +155,9 @@
   <div class="overlay">
   <div class="wrap">
     <div class="account-title-row">
-      <img src="AJ_Bug.svg" alt="" class="account-brand-bug" width="40" height="40" />
+      <img src="/logos/moi-primary.svg" alt="Ministry of Interior" class="account-brand-moi" width="141" height="41" />
       <h1>Sign in</h1>
     </div>
-    <p id="mode-hint">Log in or create an account to sync presets and stories.</p>
     <div id="nav-signed-out" class="nav">
       <button type="button" id="tab-login">Login</button>
       <button type="button" id="tab-register" class="secondary">Register</button>
@@ -180,6 +179,10 @@
         <input id="login-totp" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" />
       </div>
       <button type="button" id="btn-login">Login</button>
+      <div id="login-sso-wrap" class="hidden" style="margin-top:14px;padding-top:14px;border-top:2px solid #111;">
+        <p style="font-size:12px;margin:0 0 8px;color:#333;">Or sign in with your organization (Microsoft Entra ID)</p>
+        <a id="login-sso-entra" href="/api/auth/entra/start" style="display:block;text-align:center;padding:10px;border:2px solid #111;background:#fff;color:#111;font-weight:700;text-decoration:none;font-size:12px;letter-spacing:0.04em;text-transform:uppercase;">Sign in with Microsoft</a>
+      </div>
     </div>
 
     <div id="panel-register" class="view hidden">
@@ -293,7 +296,7 @@
       document.getElementById('back-to-map-link').classList.add('hidden');
       setSignedInTab('totp');
       if (enrollment) showTotpEnrollment(enrollment);
-      show('Complete TOTP setup to finish sign-in for ' + String(email || 'this account') + '.', true);
+      show('');
     }
     function updateChangePasswordUiState() {
       const newPass = String(document.getElementById('new-pass').value || '');
@@ -350,15 +353,29 @@
     }
 
     async function refreshMe() {
+      try {
+        const sp = new URLSearchParams(window.location.search || '');
+        const ssoErr = sp.get('sso_error');
+        if (ssoErr) {
+          show(decodeURIComponent(ssoErr).replace(/\+/g, ' '), false);
+          const u = new URL(window.location.href);
+          u.searchParams.delete('sso_error');
+          window.history.replaceState({}, '', u.pathname + (u.search ? u.search : '') + u.hash);
+        }
+      } catch (_) {}
       const r = await fetch('/api/auth/me', creds);
       const j = await r.json().catch(() => ({}));
       window.__touchSignupDisabled = !!j.signupDisabled;
       const tabRegisterEl = document.getElementById('tab-register');
       if (tabRegisterEl) tabRegisterEl.classList.toggle('hidden', window.__touchSignupDisabled);
-      if (j.storiesUseDatabase === false) {
-        document.getElementById('mode-hint').textContent = 'Database auth is disabled on this server.';
-        postEmbedHeightToParent();
+      if (j.storiesUseDatabase === false && j.authAvailable === false) {
+        window.location.replace('/pages/home.html');
         return;
+      }
+      const ssoWrap = document.getElementById('login-sso-wrap');
+      if (ssoWrap) {
+        const showSso = !!(j.entraSsoAvailable && !j.authenticated);
+        ssoWrap.classList.toggle('hidden', !showSso);
       }
       authState.requiredDuringLogin = !!(j.auth && j.auth.totpRequiredDuringLogin);
       authState.hasTotp = !!(j.auth && j.auth.totpConfigured);
@@ -366,7 +383,7 @@
       document.getElementById('login-totp-wrap').classList.toggle('hidden', !authState.requiredDuringLogin);
       if (j.authenticated && j.user) {
         if (!document.body.classList.contains('embed-mode')) {
-          window.location.replace('/settings.html');
+          window.location.replace(j.fileAuthMode ? '/pages/home.html' : '/settings.html');
           return;
         }
         authState.mustSetupTotp = false;
@@ -387,9 +404,6 @@
         if (requestedHash === 'register' && !window.__touchSignupDisabled) {
           setSignedOutTab('register');
         }
-        if (requestedHash === 'totp') {
-          show('Log in first, then complete TOTP setup.', true);
-        }
       }
       updateChangePasswordUiState();
       postEmbedHeightToParent();
@@ -403,20 +417,48 @@
     document.getElementById('tab-change-password').addEventListener('click', () => setSignedInTab('change'));
     document.getElementById('tab-totp-reset').addEventListener('click', () => setSignedInTab('totp'));
 
+    function normalizeLoginEmail(raw) {
+      return String(raw || '').trim().toLowerCase();
+    }
+
+    function registrationEmailAllowed(email) {
+      const cfg = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.auth) || {};
+      const domains = Array.isArray(cfg.allowedRegistrationEmailDomains) ? cfg.allowedRegistrationEmailDomains : [];
+      const normalized = domains.map((d) => String(d || '').trim().toLowerCase().replace(/^@/, '')).filter(Boolean);
+      if (!normalized.length) return { ok: true };
+      const lower = String(email || '').trim().toLowerCase();
+      const at = lower.lastIndexOf('@');
+      if (at < 1) return { ok: false, error: 'Enter a valid email address.' };
+      const host = lower.slice(at + 1);
+      if (normalized.includes(host)) return { ok: true };
+      return { ok: false, error: 'Registration is only available for approved organization email addresses.' };
+    }
+
     document.getElementById('btn-login').addEventListener('click', async () => {
       show('');
-      const email = document.getElementById('login-email').value.trim();
+      const email = normalizeLoginEmail(document.getElementById('login-email').value);
       const password = document.getElementById('login-pass').value;
       const totpCode = document.getElementById('login-totp').value.trim();
+      if (!email || email.indexOf('@') === -1) {
+        return show('Enter a valid email address.');
+      }
       const payload = authState.requiredDuringLogin ? { email, password, totpCode } : { email, password };
-      const r = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        ...creds
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) return show(j.error || 'Login failed');
+      let r;
+      let j = {};
+      try {
+        r = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          ...creds
+        });
+        j = await r.json().catch(() => ({}));
+      } catch (_) {
+        return show('Could not reach server. Check your connection.');
+      }
+      if (!r.ok) {
+        return show(j.error || 'Login failed');
+      }
       if (j.totpSetupRequired) {
         enterPendingTotpSetup(email, j.totpEnrollment || null);
         if (!j.totpEnrollment) ensureTotpEnrollmentVisible(null);
@@ -430,7 +472,9 @@
         return show('Registration is disabled on this server.');
       }
       show('');
-      const email = document.getElementById('reg-email').value.trim();
+      const email = document.getElementById('reg-email').value.trim().toLowerCase();
+      const domainCheck = registrationEmailAllowed(email);
+      if (!domainCheck.ok) return show(domainCheck.error || 'Registration is not allowed for this email.');
       const displayName = document.getElementById('reg-name').value.trim() || null;
       const password = document.getElementById('reg-pass').value;
       const r = await fetch('/api/auth/register', {

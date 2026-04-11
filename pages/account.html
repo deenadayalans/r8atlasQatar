@@ -6,11 +6,29 @@
   <title>Redirecting…</title>
   <script>
     (function () {
-      try {
-        location.replace('/pages/login.html' + (location.hash || ''));
-      } catch (_) {
-        location.href = '/pages/login.html';
+      function go(url) {
+        try {
+          location.replace(url);
+        } catch (_) {
+          location.href = url;
+        }
       }
+      fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) {
+          return r.json().catch(function () {
+            return {};
+          });
+        })
+        .then(function (j) {
+          if (j && j.storiesUseDatabase === false && j.authAvailable === false) {
+            go('/pages/home.html');
+            return;
+          }
+          go('/pages/login.html' + (location.hash || ''));
+        })
+        .catch(function () {
+          go('/pages/login.html' + (location.hash || ''));
+        });
     })();
   </script>
   <meta http-equiv="refresh" content="0;url=/pages/login.html" />

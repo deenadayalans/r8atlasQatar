@@ -4,18 +4,34 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Redirecting…</title>
+  <meta id="account-redirect-refresh" http-equiv="refresh" content="0;url=/pages/login.html" />
   <script>
     (function () {
+      function loginDest() {
+        var search = window.location.search || '';
+        var hash = window.location.hash || '';
+        return '/pages/login.html' + search + hash;
+      }
       try {
-        location.replace('/pages/account.html' + (location.hash || ''));
+        var dest = loginDest();
+        var refreshEl = document.getElementById('account-redirect-refresh');
+        if (refreshEl) {
+          refreshEl.setAttribute('content', '0;url=' + dest.replace(/&/g, '&amp;'));
+        }
+        var fallbackA = document.getElementById('account-redirect-link');
+        if (fallbackA) fallbackA.setAttribute('href', dest);
+        location.replace(dest);
       } catch (_) {
-        location.href = '/pages/account.html';
+        try {
+          location.href = loginDest();
+        } catch (_) {
+          location.href = '/pages/login.html';
+        }
       }
     })();
   </script>
-  <meta http-equiv="refresh" content="0;url=/pages/account.html" />
 </head>
 <body>
-  <p><a href="/pages/account.html">Continue</a></p>
+  <p><a id="account-redirect-link" href="/pages/login.html">Continue to sign in</a></p>
 </body>
 </html>

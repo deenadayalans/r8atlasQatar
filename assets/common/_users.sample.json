@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "comment": "Copy to _users.json (see docs/database-backends.md). Demo password for u1: Pass@123 (run npm run hash-file-auth-password -- \"your-password\" to change)",
+  "users": [
+    {
+      "id": "u1",
+      "email": "test@gmail.com",
+      "displayName": "Demo user",
+      "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$zNX8CiUdufqnaDSu2zujJQ$Rz36grtMM3tRguC8ZDkbH52gCXpRj4TQRsmFbee9gJw",
+      "storyIds": null
+    },
+    {
+      "id": "u2",
+      "email": "viewer@example.org",
+      "displayName": "Story-restricted viewer",
+      "passwordHash": "$argon2id$v=19$m=65536,t=3,p=4$zNX8CiUdufqnaDSu2zujJQ$Rz36grtMM3tRguC8ZDkbH52gCXpRj4TQRsmFbee9gJw",
+      "storyIds": ["your_story_id_here"]
+    }
+  ]
+}

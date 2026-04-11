@@ -1,0 +1,60 @@
+/**
+ * Story edit workspace: Scene panel docked LEFT, map center, markers toolbar stays RIGHT
+ * (see html.touch-toolbar-layout-modular #broadcast-toolbar).
+ * Activated by ?layout=scene-edit on basemap.
+ */
+html.touch-layout-scene-edit.scene-panel-open {
+  /* Default app max is 520px; story workspace uses a narrower dock so the map (and markers) get more room. */
+  --scene-panel-width-max: 400px !important;
+  --scene-panel-width: min(var(--scene-panel-width-max), calc(100vw - 72px)) !important;
+}
+
+html.touch-layout-scene-edit.scene-panel-open #map {
+  left: var(--scene-panel-width) !important;
+  right: 0 !important;
+  width: auto !important;
+}
+
+html.touch-layout-scene-edit.scene-panel-open:fullscreen #map,
+html.touch-layout-scene-edit.scene-panel-open:-webkit-full-screen #map {
+  left: var(--scene-panel-width) !important;
+  right: 0 !important;
+  width: auto !important;
+}
+
+html.touch-layout-scene-edit.scene-panel-open .scene-panel.scene-panel--open {
+  top: 0 !important;
+  left: 0 !important;
+  right: auto !important;
+  bottom: 0 !important;
+  width: var(--scene-panel-width) !important;
+  min-width: 0 !important;
+  max-width: var(--scene-panel-width) !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  border-radius: 0;
+  border-left: none;
+  border-right: 1px solid #e2e8f0;
+  box-shadow: 6px 0 28px rgba(15, 23, 42, 0.14);
+}
+
+html.touch-layout-scene-edit.scene-panel-open .scene-panel.scene-panel--open.scene-panel--dragging {
+  box-shadow: 6px 0 28px rgba(15, 23, 42, 0.14);
+}
+
+/* ON AIR badge: panel is on the left — keep badge top-right over the map strip */
+html.touch-layout-scene-edit.scene-panel-open .broadcast-mode-badge {
+  right: 16px;
+}
+
+/* Locator: start past the left dock so it does not cover the Scene panel */
+html.touch-layout-scene-edit.scene-panel-open .onair-minimap-wrap {
+  left: calc(var(--scene-panel-width) + 12px);
+  right: auto;
+}
+
+/* Marker edit chrome: anchor to top-right of the map (toolbar is on the right edge) */
+html.touch-layout-scene-edit.scene-panel-open #sm-edit-marker-box {
+  right: 20px;
+  max-width: min(360px, calc(100vw - var(--scene-panel-width) - 120px));
+}

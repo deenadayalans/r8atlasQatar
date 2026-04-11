@@ -94,11 +94,23 @@ function encodeAssetPath(path) {
     return path.split('/').map((seg) => encodeURIComponent(seg)).join('/');
 }
 
+/**
+ * Base URL for resolving `assets/...` paths. Prefer `document.baseURI` so entries like
+ * `/pages/basemap.html` + `<base href="/">` still resolve to `/assets/...`, not `/pages/assets/...`.
+ */
+function getToolbarAssetResolutionBase() {
+    try {
+        if (typeof document !== 'undefined' && document.baseURI) return document.baseURI;
+    } catch (_) {}
+    return typeof window !== 'undefined' ? window.location.href : '';
+}
+
 /** @param {string} displayPath relative path or data: URL */
 function resolveToolbarIconImgUrl(displayPath, href) {
     if (!displayPath) return '';
     if (displayPath.startsWith('data:')) return displayPath;
-    return new URL(encodeAssetPath(displayPath), href).href;
+    const base = href || getToolbarAssetResolutionBase();
+    return new URL(encodeAssetPath(displayPath), base).href;
 }
 
 function buildToolbarIconPaths() {
@@ -133,7 +145,7 @@ window.TOUCH_resolveToolbarIconUrl = function TOUCH_resolveToolbarIconUrl(button
     try {
         const rel = buildToolbarIconPaths()[buttonId];
         if (!rel) return null;
-        return new URL(encodeAssetPath(rel), window.location.href).href;
+        return new URL(encodeAssetPath(rel), getToolbarAssetResolutionBase()).href;
     } catch (_) {
         return null;
     }
@@ -173,7 +185,7 @@ class IconIntegration {
                 'system'
             );
 
-        const href = window.location.href;
+        const href = getToolbarAssetResolutionBase();
         for (const [buttonId, iconPath] of Object.entries(this.iconPaths)) {
             const displayPath = TOUCH_TOOLBAR_DISPLAY_OVERRIDES[buttonId] || iconPath;
             const url = resolveToolbarIconImgUrl(displayPath, href);

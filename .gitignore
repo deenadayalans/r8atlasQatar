@@ -44,6 +44,9 @@ build/
 # Local tile cache (broadcast pre-warm — can be large, not committed)
 tiles/
 
+# File-mode user list (copy from _users.sample.json; contains password hashes)
+assets/common/_users.json
+
 # Story Manager file library (user-generated; not committed)
 assets/stories/*
 !assets/stories/README.md

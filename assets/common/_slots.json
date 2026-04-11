@@ -1,22 +1,22 @@
 [
   {
     "slot": 1,
-    "storyId": "sc_mnr5bboz_ilsnk9",
-    "name": "Scene 2"
+    "storyId": null,
+    "name": null
   },
   {
     "slot": 2,
-    "storyId": "sc_mnr3ubbr_1xbcte",
-    "name": "Scene 1"
+    "storyId": null,
+    "name": null
   },
   {
     "slot": 3,
-    "storyId": "sc_mnr5cma0_q81vdy",
-    "name": "Scene 3"
+    "storyId": null,
+    "name": null
   },
   {
     "slot": 4,
-    "storyId": "sc_mnrevmwg_q6pjhk",
-    "name": "Scene 4"
+    "storyId": null,
+    "name": null
   }
 ]

@@ -10,6 +10,11 @@
       mediaManager: 'MEDIA MANAGER',
       scenePanelToolbar: 'Scene panel — basemap, Scene Maker, presets',
       basemap: 'BASEMAP',
+      basemapAppTab: 'APP BASEMAP',
+      storyManagerTab: 'STORY MANAGER',
+      defaultBasemapAppTitle: 'APPLICATION BASEMAP',
+      defaultBasemapAppHint:
+        'Application-wide defaults—not tied to one story. New scenes inherit this. Mapbox custom styles and other external providers can be connected here when configured; templates also apply from Settings.',
       regions: 'REGIONS',
       markers: 'MARKERS',
       stories: 'SCENES',
@@ -123,6 +128,11 @@
       mediaManager: 'إدارة الوسائط',
       scenePanelToolbar: 'لوحة المشهد — الخريطة الأساسية، صانع المشاهد، الإعدادات',
       basemap: 'الخريطة الأساسية',
+      basemapAppTab: 'خريطة التطبيق',
+      storyManagerTab: 'مدير القصص',
+      defaultBasemapAppTitle: 'خريطة التطبيق الأساسية',
+      defaultBasemapAppHint:
+        'إعدادات على مستوى التطبيق وليست لمشهد واحد. المشاهد الجديدة ترثها. يمكن ربط أنماط Mapbox وموفّري خرائط خارجيين آخرين هنا عند التكوين؛ وتُطبَّق القوالب أيضًا من الإعدادات.',
       regions: 'المناطق',
       markers: 'العلامات',
       stories: 'المشاهد',
@@ -556,7 +566,8 @@
   function applyStaticTranslations() {
     const isAr = getLang() === 'ar';
     textBySel('.scene-panel-title', t('scenePanel'));
-    textBySel('.scene-tab--basemap', t('basemap'));
+    textBySel('.scene-tab--basemap', t('basemapAppTab'));
+    textBySel('.scene-tab--storymanager', t('storyManagerTab'));
     textBySel('.scene-tab--scenemaker', t('sceneMaker'));
     textBySel('.scene-tab--mediamanager', t('mediaManager'));
     textBySel('#touch-media-mgr-browse-lbl', isAr ? 'تصفح صور / فيديو…' : 'Browse images / video…');
@@ -629,7 +640,8 @@
     }
 
     // Scene panel explicit copy (avoid fragile phrase matching).
-    textBySel('#scene-default-basemap-title', isAr ? 'الخريطة الافتراضية' : 'DEFAULT BASEMAP');
+    textBySel('#scene-default-basemap-title', t('defaultBasemapAppTitle'));
+    textBySel('#scene-default-basemap-hint', t('defaultBasemapAppHint'));
     textBySel('#scene-greyscale-label', isAr ? 'تدرج رمادي' : 'Greyscale');
     textBySel('#scene-greyscale-strength-label', isAr ? 'شدة التدرج الرمادي' : 'Greyscale strength');
     textBySel('#scene-map-brightness-label', isAr ? 'سطوع الخريطة' : 'Map brightness');

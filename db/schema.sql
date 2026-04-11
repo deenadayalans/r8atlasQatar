@@ -149,3 +149,7 @@ CREATE INDEX IF NOT EXISTS idx_user_basemap_templates_user_updated ON user_basem
 
 -- Existing deployments: add visibility column (default true keeps prior “everyone sees all” behavior until users turn sharing off).
 ALTER TABLE user_basemap_templates ADD COLUMN IF NOT EXISTS is_shared BOOLEAN NOT NULL DEFAULT true;
+
+-- Microsoft Entra ID (SSO): password users keep auth_provider = 'password'; SSO users use 'entra' + entra_oid.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'password';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS entra_oid TEXT UNIQUE;

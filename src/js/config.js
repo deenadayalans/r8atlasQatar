@@ -12,9 +12,23 @@ window.TOUCH_CONFIG = {
     // Scene panel UI language switch (EN/AR).
     // Default false: keep Scene panel UI in English only and hide EN/AR button.
     enableArabicSceneMaker: false,
-    // Main map toolbar: 'classic' = current 2-col grids + scene column; 'modular' = Figma-style panels
-    // (palette column, tabs, single-column tools). Override with localStorage touch_toolbar_layout.
-    toolbarLayout: 'classic'
+    // Main map toolbar: only modular (Figma-style) is supported; classic layout removed.
+    toolbarLayout: 'modular'
+  },
+
+  // -----------------------------------------------------------
+  //  AUTH (PostgreSQL mode — registration + TOTP)
+  // -----------------------------------------------------------
+  auth: {
+    /**
+     * Registration: only addresses whose domain (part after @) matches an entry may sign up.
+     * Use lowercase hostnames without @ (e.g. 'aljazeera.net', 'company.org.qa').
+     * Empty array [] = allow any syntactically valid email (open registration).
+     *
+     * Sign-in exists only when the server runs with a database (see DATABASE_URL). File-based
+     * story mode has no accounts. For adding another RDBMS (e.g. Oracle), see docs/database-backends.md.
+     */
+    allowedRegistrationEmailDomains: ['gov.moi.net', 'test.com'],
   },
 
   // -----------------------------------------------------------
@@ -48,7 +62,9 @@ window.TOUCH_CONFIG = {
   // -----------------------------------------------------------
   stories: {
     // Set true when the server runs with DATABASE_URL (PostgreSQL). Hides Story Manager file Import + per-row Export.
-    postgresMode: false
+    postgresMode: false,
+    // When true, switching stories keeps the current map basemap (ignores each story JSON `basemap`). Default false.
+    lockBasemapPerStory: false
   },
 
   // -----------------------------------------------------------
@@ -450,9 +466,9 @@ window.TOUCH_CONFIG = {
     worldBoundsViscosity: 1,
 
     // After a full page load: when true, auto-apply the first scene in the active story (same id as quick slot 1
-    // if assigned). When false (default): map stays plain after reset — no fills/markers until the user clicks
-    // a toolbar scene slot. Does not change which story is “active” in Story Manager; only whether the first
-    // scene is applied to the map immediately. Set true for broadcast-style “always show scene on load”.
+    // if assigned). When false (default): map stays plain after reset unless the user opened Ready to Present
+    // from home (?present=1 / session), or landed with ?storyId=… — those paths still load the first scene so
+    // markers/fills show. Set true to always apply first scene whenever an active story exists after load.
     startupFlyToHomePreset: false,
 
     // SAT ↔ custom: default is crossfade only (old basemap fades out while new fades in — no zoom jump).

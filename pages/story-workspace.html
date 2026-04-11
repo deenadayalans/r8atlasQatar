@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Story workspace — R8 Atlas</title>
+  <meta
+    id="story-workspace-refresh"
+    http-equiv="refresh"
+    content="0;url=/basemap.html?layout=scene-edit&amp;scene=1&amp;sceneTab=storymanager"
+  />
+  <script>
+    (function () {
+      var DEFAULTS = [
+        ['layout', 'scene-edit'],
+        ['scene', '1'],
+        ['sceneTab', 'storymanager']
+      ];
+      function mergedBasemapDest() {
+        var q = new URLSearchParams(window.location.search || '');
+        for (var i = 0; i < DEFAULTS.length; i++) {
+          var k = DEFAULTS[i][0];
+          var v = DEFAULTS[i][1];
+          if (!q.has(k) || String(q.get(k) || '').trim() === '') q.set(k, v);
+        }
+        var tail = q.toString();
+        return '/basemap.html' + (tail ? '?' + tail : '') + (window.location.hash || '');
+      }
+      try {
+        var dest = mergedBasemapDest();
+        var refreshEl = document.getElementById('story-workspace-refresh');
+        if (refreshEl) {
+          refreshEl.setAttribute('content', '0;url=' + dest.replace(/&/g, '&amp;'));
+        }
+        var fallbackA = document.getElementById('story-workspace-fallback-link');
+        if (fallbackA) fallbackA.setAttribute('href', dest);
+        location.replace(dest);
+      } catch (_) {
+        try {
+          var q2 = new URLSearchParams(window.location.search || '');
+          for (var j = 0; j < DEFAULTS.length; j++) {
+            var k2 = DEFAULTS[j][0];
+            var v2 = DEFAULTS[j][1];
+            if (!q2.has(k2) || String(q2.get(k2) || '').trim() === '') q2.set(k2, v2);
+          }
+          var t2 = q2.toString();
+          location.href = '/basemap.html' + (t2 ? '?' + t2 : '') + (window.location.hash || '');
+        } catch (_) {
+          location.href = '/basemap.html?layout=scene-edit&scene=1&sceneTab=storymanager';
+        }
+      }
+    })();
+  </script>
+</head>
+<body>
+  <p>
+    <a id="story-workspace-fallback-link" href="/basemap.html?layout=scene-edit&amp;scene=1&amp;sceneTab=storymanager"
+      >Open story workspace</a
+    >
+  </p>
+</body>
+</html>

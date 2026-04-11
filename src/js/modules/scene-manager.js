@@ -25,6 +25,17 @@
       .replace(/"/g, '&quot;');
   }
 
+  async function _patchStoryThumbnailScene(storyId, sceneIdOrNull) {
+    const r = await fetch('/api/story-bundles/' + encodeURIComponent(String(storyId || '')), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ thumbnailSceneId: sceneIdOrNull == null ? null : String(sceneIdOrNull) })
+    });
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok, data };
+  }
+
   function _activeStoryId() {
     if (global.__touchStoriesUseDatabase) return global.__touchActiveBroadcastId || global.__touchActiveStoryId || null;
     return global.__touchActiveStoryId || null;
@@ -104,6 +115,24 @@
       '<span class="scene-mgr-show-label">Active story</span> <span class="scene-mgr-show-name">' + _esc(showName) + '</span>' +
       '<span class="scene-mgr-storage-badge">Files</span>';
     root.appendChild(head);
+
+    let thumbId = '';
+    try {
+      const br = await fetch('/api/story-bundles/' + encodeURIComponent(sid), {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (br.ok) {
+        const b = await br.json();
+        if (b && b.thumbnailSceneId) thumbId = String(b.thumbnailSceneId);
+      }
+    } catch (_) {}
+
+    const thumbHint = document.createElement('p');
+    thumbHint.className = 'scene-mgr-thumb-hint';
+    thumbHint.innerHTML =
+      '<strong>Story Build</strong> card thumbnail: the <strong>P1</strong> quick-slot scene by default, or tick <em>Story card</em> below to pin a specific scene.';
+    root.appendChild(thumbHint);
 
     rows.forEach((row) => {
       const wrap = document.createElement('div');
@@ -217,6 +246,39 @@
       slotWrap.appendChild(slotSel);
       slotWrap.appendChild(assignBtn);
 
+      const thumbLbl = document.createElement('label');
+      thumbLbl.className = 'scene-mgr-thumb-label';
+      thumbLbl.title =
+        'Use this scene’s saved map view (camera) for the Story Build home page card image. Stored on the story file.';
+      const thumbCb = document.createElement('input');
+      thumbCb.type = 'checkbox';
+      thumbCb.checked = thumbId === String(row.id);
+      const canThumb = typeof sm.canWritePresets !== 'function' || sm.canWritePresets();
+      thumbCb.disabled = !canThumb;
+      thumbCb.addEventListener('change', async () => {
+        if (!canThumb) return;
+        if (thumbCb.checked) {
+          const pr = await _patchStoryThumbnailScene(sid, row.id);
+          if (!pr.ok) {
+            _status((pr.data && pr.data.error) || 'Could not set story card scene');
+            thumbCb.checked = false;
+            return;
+          }
+          _status('Story card thumbnail uses this scene.');
+        } else if (thumbId === String(row.id)) {
+          const pr = await _patchStoryThumbnailScene(sid, null);
+          if (!pr.ok) {
+            _status((pr.data && pr.data.error) || 'Could not clear');
+            thumbCb.checked = true;
+            return;
+          }
+          _status('Using P1 / first scene for the card (no pinned scene).');
+        }
+        await refresh();
+      });
+      thumbLbl.appendChild(thumbCb);
+      thumbLbl.appendChild(document.createTextNode(' Story card'));
+
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'scene-mgr-btn scene-mgr-btn--danger';
@@ -263,6 +325,7 @@
       actions.appendChild(slotWrap);
       actions.appendChild(delBtn);
       wrap.appendChild(nameEl);
+      wrap.appendChild(thumbLbl);
       wrap.appendChild(actions);
       root.appendChild(wrap);
     });
@@ -332,7 +395,7 @@
     const sm = global.storyManager;
     if (!root || !api || !sm) return;
 
-    const bid = global.__touchActiveBroadcastId;
+    const bid = global.__touchActiveBroadcastId || global.__touchActiveStoryId;
     if (!bid) {
       root.innerHTML =
         '<p class="scene-mgr-empty">No active story. Open <strong>Story Manager</strong> and tap <strong>Set active</strong>.</p>';
@@ -536,8 +599,38 @@
     const root = document.getElementById('scene-manager-root');
     const sm = global.storyManager;
     if (!root || !sm) return;
-    if (global.__touchStoriesUseDatabase) await refreshDatabase();
-    else await refreshFile();
+    if (!global.__touchStoriesUseDatabase) {
+      await refreshFile();
+      return;
+    }
+    // DB mode still lists file-only stories (e.g. "Duplicate" from home uses POST /api/story-bundles/:id/duplicate
+    // which writes disk only). Those scenes are not in broadcast_scenes — fall back to the file bundle API.
+    const sid = String(global.__touchActiveBroadcastId || global.__touchActiveStoryId || '').trim();
+    if (!sid) {
+      await refreshDatabase();
+      return;
+    }
+    const api = global.touchBroadcastApi;
+    let dbHasScenes = false;
+    if (api && typeof api.listScenes === 'function') {
+      const scenesRes = await api.listScenes(sid);
+      dbHasScenes = !!(scenesRes.ok && Array.isArray(scenesRes.data) && scenesRes.data.length > 0);
+    }
+    if (dbHasScenes) {
+      await refreshDatabase();
+      return;
+    }
+    try {
+      const fr = await fetch('/api/story-bundles/' + encodeURIComponent(sid), {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (fr.ok) {
+        await refreshFile();
+        return;
+      }
+    } catch (_) {}
+    await refreshDatabase();
   }
 
   function init() {

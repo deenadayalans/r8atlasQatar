@@ -2081,6 +2081,14 @@ const StoryManager = (() => {
     const markerType = type || 'location';
     const isText = markerType === 'text';
     const styleDefaults = isText ? _textLabelDefaults : _markerLabelDefaults;
+    let storyIdForDraft = _activeId;
+    try {
+      if (storyIdForDraft == null || String(storyIdForDraft).trim() === '') {
+        const ctx = window.__touchStorySceneEdit;
+        const sc = ctx && ctx.sceneId != null ? String(ctx.sceneId).trim() : '';
+        if (sc) storyIdForDraft = sc;
+      }
+    } catch (_) {}
     const m = {
       id,
       name,
@@ -2101,7 +2109,7 @@ const StoryManager = (() => {
       iconBorderColor: _markerLabelDefaults.iconBorderColor || '#ffffff',
       iconBorderWidth: Number.isFinite(Number(_markerLabelDefaults.iconBorderWidth)) ? Math.max(0, Math.min(6, Number(_markerLabelDefaults.iconBorderWidth))) : 2,
       iconGlyphColor:  _markerLabelDefaults.iconGlyphColor || '#ffffff',
-      storyId: _activeId,
+      storyId: storyIdForDraft,
       labelCaps: !!(opts && opts.labelCaps)
     };
     if (isText) {
@@ -2630,6 +2638,14 @@ const StoryManager = (() => {
       .filter(Boolean);
   }
 
+  /** When toolbar markers are hidden in UI, the map may be cleared but prior JSON still has rows — or the user may have added markers while the checkbox state lags. Prefer a non-empty live map snapshot over stale cache. */
+  function _liveToolbarRowsForSavePreferringMap(fromMapNorm, priorNorm) {
+    const fromM = Array.isArray(fromMapNorm) ? fromMapNorm : [];
+    const prior = Array.isArray(priorNorm) ? priorNorm : [];
+    if (fromM.length > 0) return fromM;
+    return prior;
+  }
+
   /** Re-read scene payload from bundle/DB so Save can keep liveToolbarMarkers when story-level hide left cache empty. */
   async function _fetchSceneLiveToolbarMarkersFromBundle(sceneId) {
     const sid = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
@@ -2803,8 +2819,8 @@ const StoryManager = (() => {
       if (showLiveToolbarMarkers) {
         liveToolbarRowsForSave = fromMapNorm;
       } else {
-        // Story-level hide only toggles visibility on the bundle; keep per-scene positions in JSON.
-        liveToolbarRowsForSave = priorNorm.length > 0 ? priorNorm : fromMapNorm;
+        // Story-level hide clears the map but we still need new placements from this session when the map has markers.
+        liveToolbarRowsForSave = _liveToolbarRowsForSavePreferringMap(fromMapNorm, priorNorm);
         if (liveToolbarRowsForSave.length === 0 && hasExistingId) {
           const fromDisk = await _fetchSceneLiveToolbarMarkersFromBundle(id);
           if (fromDisk.length > 0) {
@@ -2819,7 +2835,7 @@ const StoryManager = (() => {
     } else if (showLiveToolbarMarkers) {
       liveToolbarRowsForSave = fromMapNorm;
     } else {
-      liveToolbarRowsForSave = priorNorm;
+      liveToolbarRowsForSave = _liveToolbarRowsForSavePreferringMap(fromMapNorm, priorNorm);
     }
     const center = map.getCenter();
     const mc = window.mapCore || (window.app && window.app.mapCore);
@@ -2969,7 +2985,9 @@ const StoryManager = (() => {
         // null while sourceStoryId for a *new* save is the generated id — strict === would drop every
         // draft and save markers: [] even though markerStyle (defaults) still serializes.
         const tid = String(sourceStoryId || '');
+        const tidTrim = tid.trim();
         const activeStr = String(_activeId || '');
+        const ctxScid = String((window.__touchStorySceneEdit && window.__touchStorySceneEdit.sceneId) || '').trim();
         const fromLayer = _getStoryMarkerLayers();
         const layerMarkers = fromLayer
           .filter(l => l._storyMarkerData)
@@ -2977,6 +2995,8 @@ const StoryManager = (() => {
         const draftList = _draftMarkers.filter(m => {
           const sid = (m.storyId != null && m.storyId !== '') ? String(m.storyId) : '';
           if (sid && sid === tid) return true;
+          // Scene Maker: include drafts for the scene being saved even if storyId was not set yet.
+          if (tidTrim && ctxScid && tidTrim === ctxScid && (!sid || sid === ctxScid)) return true;
           // Orphan drafts (no scene when placed): attach to the preset file being written now.
           if (!sid && !hasExistingId) return true;
           // Overwrite active preset: include orphans / stale-null (same session edge cases).
@@ -3007,7 +3027,9 @@ const StoryManager = (() => {
 
   /**
    * Minimal scene JSON for a brand-new story Home (no map snapshot, no fills/markers).
-   * Matches buildStoryPayload shape so applyStory loads cleanly; view matches app "fresh" framing.
+   * Matches buildStoryPayload shape so applyStory loads cleanly.
+   * When the map is available, basemap / news / view match the current map (same as buildStoryPayload);
+   * otherwise falls back to TOUCH_CONFIG + startup view (legacy).
    */
   function buildFreshEmptyStoryPayload(name) {
     const resolvedName = (name != null && String(name).trim()) ? String(name).trim() : 'Home';
@@ -3018,34 +3040,87 @@ const StoryManager = (() => {
     const cfgBase = (cfg.defaultBasemap || 'basemap').toLowerCase();
     let uiBase = cfgBase;
     if (uiBase === 'custom') uiBase = 'basemap';
-    const fixedBasemap = uiBase === 'basemap' ? 'custom' : uiBase;
-    const grayAmount = Number.isFinite(cfg.defaultGreyscaleAmount)
+    let fixedBasemap = uiBase === 'basemap' ? 'custom' : uiBase;
+    let newsStyle = !!cfg.newsStyle;
+    let grayAmount = Number.isFinite(cfg.defaultGreyscaleAmount)
       ? Math.max(0, Math.min(100, cfg.defaultGreyscaleAmount))
       : 82;
+    let newsWaterColor = cfg.newsStyleWaterColor || '#0a1628';
+    let newsWaterOpacity = typeof cfg.newsStyleWaterOpacity === 'number' ? cfg.newsStyleWaterOpacity : 0;
+    let newsLandColor = cfg.newsStyleLandColor || '#000000';
+    let newsLandOpacity = typeof cfg.newsStyleLandOpacity === 'number' ? cfg.newsStyleLandOpacity : 0;
+    let view = (function () {
+      const v =
+        typeof window.TOUCH_getStartupMapView === 'function'
+          ? window.TOUCH_getStartupMapView()
+          : { lat: 25.3, lng: 51.02, zoom: 9.25 };
+      return {
+        lat: v.lat,
+        lng: v.lng,
+        zoom: v.zoom,
+        animate: true
+      };
+    })();
+
+    const map = _map || (window.mapCore && window.mapCore.getMap && window.mapCore.getMap());
+    const ch = _ch || window.countryHighlight;
+    const mc = window.mapCore || (window.app && window.app.mapCore);
+    if (map && ch) {
+      const currentBase = ch._currentBase || (typeof ch._currentBase === 'function' ? ch._currentBase() : null);
+      const toUiBase = { mb_basemap: 'basemap', mb_satellite: 'satellite', mb_dark: 'dark', mb_light: 'light' };
+      const uiFromMap = toUiBase[currentBase] || 'basemap';
+      fixedBasemap = uiFromMap === 'basemap' ? 'custom' : uiFromMap;
+      const grayAmountEl = document.getElementById('news-grayscale-amount');
+      if (grayAmountEl) {
+        const g = parseInt(grayAmountEl.value, 10);
+        if (Number.isFinite(g)) grayAmount = Math.max(0, Math.min(100, g));
+      }
+      const waterColorEl = document.getElementById('news-water-color');
+      const waterOpacityEl = document.getElementById('news-water-opacity');
+      const landColorEl = document.getElementById('news-land-color');
+      const landOpacityEl = document.getElementById('news-land-opacity');
+      if (waterColorEl && waterColorEl.value) newsWaterColor = waterColorEl.value;
+      if (landColorEl && landColorEl.value) newsLandColor = landColorEl.value;
+      const waterOpacityPct = waterOpacityEl ? parseInt(waterOpacityEl.value, 10) : 0;
+      const landOpacityPct = landOpacityEl ? parseInt(landOpacityEl.value, 10) : 0;
+      if (Number.isFinite(waterOpacityPct)) {
+        newsWaterOpacity = Math.max(0, Math.min(100, waterOpacityPct)) / 100;
+      }
+      if (Number.isFinite(landOpacityPct)) {
+        newsLandOpacity = Math.max(0, Math.min(100, landOpacityPct)) / 100;
+      }
+      newsStyle = !!(mc && mc._newsStyleActive);
+      const center = map.getCenter();
+      const glMap = mc && typeof mc.getMapboxGlMap === 'function' ? mc.getMapboxGlMap() : null;
+      const viewExtra =
+        glMap && typeof glMap.getPitch === 'function' && typeof glMap.getBearing === 'function'
+          ? {
+            pitch: Math.round(glMap.getPitch() * 100) / 100,
+            bearing: Math.round(glMap.getBearing() * 100) / 100
+          }
+          : {};
+      view = {
+        lat: parseFloat(center.lat.toFixed(4)),
+        lng: parseFloat(center.lng.toFixed(4)),
+        zoom: map.getZoom(),
+        animate: true,
+        ...viewExtra
+      };
+    }
+
     return {
       id,
       name: resolvedName,
       description: '',
       order: 90,
       basemap: fixedBasemap,
-      newsStyle: !!cfg.newsStyle,
+      newsStyle,
       newsStyleAmount: grayAmount,
-      newsWaterColor: cfg.newsStyleWaterColor || '#0a1628',
-      newsWaterOpacity: typeof cfg.newsStyleWaterOpacity === 'number' ? cfg.newsStyleWaterOpacity : 0,
-      newsLandColor: cfg.newsStyleLandColor || '#000000',
-      newsLandOpacity: typeof cfg.newsStyleLandOpacity === 'number' ? cfg.newsStyleLandOpacity : 0,
-      view: (function () {
-        const v =
-          typeof window.TOUCH_getStartupMapView === 'function'
-            ? window.TOUCH_getStartupMapView()
-            : { lat: 25.3, lng: 51.02, zoom: 9.25 };
-        return {
-          lat: v.lat,
-          lng: v.lng,
-          zoom: v.zoom,
-          animate: true
-        };
-      })(),
+      newsWaterColor,
+      newsWaterOpacity,
+      newsLandColor,
+      newsLandOpacity,
+      view,
       fills: [],
       fillWithFlag: false,
       cityFills: [],
@@ -5412,6 +5487,46 @@ const StoryManager = (() => {
   async function loadSlots() {
     try {
       const visibleSlots = _configuredVisibleSlotCount();
+      async function slotsFromFileBundle(activeStoryId) {
+        const br = await _storyFetchJson('/api/story-bundles/' + encodeURIComponent(activeStoryId));
+        const bundle = br && br.ok && br.data && typeof br.data === 'object' ? br.data : null;
+        if (!bundle) return null;
+        const quick = bundle && bundle.quickSlots && typeof bundle.quickSlots === 'object' ? bundle.quickSlots : {};
+        const sr = await _storyFetchJson('/api/story-bundles/' + encodeURIComponent(activeStoryId) + '/scenes');
+        const rows = sr && sr.ok && Array.isArray(sr.data) ? sr.data : [];
+        const nameById = {};
+        rows.forEach((s) => {
+          if (s && s.id) nameById[String(s.id)] = String((s.name && s.name.trim()) || s.id);
+        });
+        const out = [];
+        for (let i = 1; i <= visibleSlots; i++) {
+          const sidRaw = quick && quick[String(i)] ? String(quick[String(i)]) : null;
+          const sid = sidRaw && nameById[sidRaw] ? sidRaw : null;
+          out.push({ slot: i, storyId: sid || null, name: sid ? nameById[sid] : null });
+        }
+        const allEmpty = out.every((row) => !row || !row.storyId);
+        const hadQuickSlotRefs =
+          quick &&
+          typeof quick === 'object' &&
+          Object.keys(quick).some((k) => {
+            const v = quick[k];
+            return v != null && String(v).trim() !== '';
+          });
+        // quickSlots pointed at scene ids that are not in this story (e.g. bad duplicate / hand edit).
+        if (allEmpty && rows.length && hadQuickSlotRefs) {
+          for (let j = 0; j < Math.min(visibleSlots, rows.length); j++) {
+            const s = rows[j];
+            if (s && s.id) {
+              out[j] = {
+                slot: j + 1,
+                storyId: String(s.id),
+                name: String((s.name && s.name.trim()) || s.id)
+              };
+            }
+          }
+        }
+        return out;
+      }
       if (window.__touchStoriesUseDatabase && window.touchBroadcastApi) {
         let bid = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '');
         if (!bid) {
@@ -5434,6 +5549,16 @@ const StoryManager = (() => {
           const sid = sidRaw && nameById[sidRaw] ? sidRaw : null;
           out.push({ slot: i, storyId: sid || null, name: sid ? nameById[sid] : null });
         }
+        const allEmpty = out.every((row) => !row || !row.storyId);
+        if (allEmpty) {
+          try {
+            const fileOut = await slotsFromFileBundle(bid);
+            if (fileOut && fileOut.length && fileOut.some((row) => row && row.storyId)) {
+              _slots = fileOut;
+              return _slots;
+            }
+          } catch (_) {}
+        }
         _slots = out;
         return _slots;
         }
@@ -5442,24 +5567,11 @@ const StoryManager = (() => {
       const activeStoryId = String(window.__touchActiveStoryId || '').trim();
       if (activeStoryId) {
         try {
-          const br = await _storyFetchJson('/api/story-bundles/' + encodeURIComponent(activeStoryId));
-          const bundle = br && br.ok && br.data && typeof br.data === 'object' ? br.data : null;
-          const visibleSlots = _configuredVisibleSlotCount();
-          const quick = bundle && bundle.quickSlots && typeof bundle.quickSlots === 'object' ? bundle.quickSlots : {};
-          const sr = await _storyFetchJson('/api/story-bundles/' + encodeURIComponent(activeStoryId) + '/scenes');
-          const rows = sr && sr.ok && Array.isArray(sr.data) ? sr.data : [];
-          const nameById = {};
-          rows.forEach((s) => {
-            if (s && s.id) nameById[String(s.id)] = String((s.name && s.name.trim()) || s.id);
-          });
-          const out = [];
-          for (let i = 1; i <= visibleSlots; i++) {
-            const sidRaw = quick && quick[String(i)] ? String(quick[String(i)]) : null;
-            const sid = sidRaw && nameById[sidRaw] ? sidRaw : null;
-            out.push({ slot: i, storyId: sid || null, name: sid ? nameById[sid] : null });
+          const fileOut = await slotsFromFileBundle(activeStoryId);
+          if (fileOut && fileOut.length) {
+            _slots = fileOut;
+            return _slots;
           }
-          _slots = out;
-          return _slots;
         } catch (_) {
           // fallback to legacy slots endpoint below
         }
@@ -5740,7 +5852,8 @@ const StoryManager = (() => {
   /**
    * Hide applied story marker icons/labels (and draft split markers) when their lat/lng leaves the
    * active country-fill polygon; restore when inside or when no fills. Fill-layer pills are handled in country-highlight.
-   * Per-marker footprint/inside checks only — a failing FILLS *label* pill no longer hides every story marker.
+   * Uses anchor point-in-fill only (not divIcon footprint corners) so large icons or split labels are not
+   * incorrectly hidden when the placement is still inside the relevant fill.
    * When zooming back, marker visibility is applied after two animation frames so fill labels show first.
    * Refreshes split-label lat/lng from pixel offsets first so callers (e.g. country-highlight zoom/move) see current geometry.
    * @param {boolean} [fillSuppressWasBeforeOpt] When boolean, caller is country-highlight (suppress state before this pass).
@@ -5811,15 +5924,10 @@ const StoryManager = (() => {
         clearDrafts();
         return;
       }
+      /** Point-in-fill only (no divIcon corner sampling). Footprint majority hid markers whose anchor was still
+       * inside a fill — same class of bug as FILLS country pills on small states (country-highlight). */
       const insideRel = (labelLat, labelLng, anchorLat, anchorLng) =>
         ch.isOverlayLatLngInsideRelevantFillGeometry(labelLat, labelLng, anchorLat, anchorLng);
-      const useFp = typeof ch.isFillOverlayIconFootprintInsideRelevantFill === 'function';
-      const footprintOk = (iconEl, anchorLat, anchorLng, fallbackLat, fallbackLng) => {
-        if (useFp) {
-          return ch.isFillOverlayIconFootprintInsideRelevantFill(iconEl, anchorLat, anchorLng, fallbackLat, fallbackLng);
-        }
-        return insideRel(fallbackLat, fallbackLng, anchorLat, anchorLng);
-      };
 
       const entryIcons = new Set();
       _storyMarkerEntries.forEach((entry) => {
@@ -5828,17 +5936,17 @@ const StoryManager = (() => {
         const i = entry.iconMarker.getLatLng();
         const iLat = i.lat;
         const iLng = i.lng;
-        setGeomHidden(entry.iconMarker._icon, !footprintOk(entry.iconMarker._icon, iLat, iLng, iLat, iLng));
+        setGeomHidden(entry.iconMarker._icon, !insideRel(iLat, iLng, iLat, iLng));
         if (entry.labelMarker && typeof entry.labelMarker.getLatLng === 'function') {
           const l = entry.labelMarker.getLatLng();
-          setGeomHidden(entry.labelMarker._icon, !footprintOk(entry.labelMarker._icon, iLat, iLng, l.lat, l.lng));
+          setGeomHidden(entry.labelMarker._icon, !insideRel(l.lat, l.lng, iLat, iLng));
         }
       });
 
       _storyMarkerLayers.forEach((layer) => {
         if (!layer || entryIcons.has(layer) || typeof layer.getLatLng !== 'function') return;
         const p = layer.getLatLng();
-        setGeomHidden(layer._icon, !footprintOk(layer._icon, p.lat, p.lng, p.lat, p.lng));
+        setGeomHidden(layer._icon, !insideRel(p.lat, p.lng, p.lat, p.lng));
       });
 
       _draftMarkers.forEach((m) => {
@@ -5846,10 +5954,10 @@ const StoryManager = (() => {
         const i = m._leaflet.getLatLng();
         const iLat = i.lat;
         const iLng = i.lng;
-        setGeomHidden(m._leaflet._icon, !footprintOk(m._leaflet._icon, iLat, iLng, iLat, iLng));
+        setGeomHidden(m._leaflet._icon, !insideRel(iLat, iLng, iLat, iLng));
         if (m._labelLeaflet && typeof m._labelLeaflet.getLatLng === 'function') {
           const l = m._labelLeaflet.getLatLng();
-          setGeomHidden(m._labelLeaflet._icon, !footprintOk(m._labelLeaflet._icon, iLat, iLng, l.lat, l.lng));
+          setGeomHidden(m._labelLeaflet._icon, !insideRel(l.lat, l.lng, iLat, iLng));
         }
       });
     };

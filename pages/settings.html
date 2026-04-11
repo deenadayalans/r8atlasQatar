@@ -49,7 +49,7 @@
     }
     .account-title-row { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; }
     .account-title-row h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 0.02em; }
-    .account-brand-bug { display: block; width: 40px; height: 40px; flex-shrink: 0; object-fit: contain; }
+    .account-brand-moi { display: block; height: 40px; width: auto; max-width: 200px; flex-shrink: 0; object-fit: contain; }
     h1 { margin: 0 0 8px; font-size: 24px; font-weight: 800; letter-spacing: 0.02em; }
     h2 { margin: 0 0 10px; font-size: 19px; font-weight: 700; }
     p { margin: 0 0 10px; font-size: 13px; color: #333; }
@@ -185,7 +185,7 @@
   <div class="overlay">
   <div class="wrap">
     <div class="account-title-row">
-      <img src="AJ_Bug.svg" alt="" class="account-brand-bug" width="40" height="40" />
+      <img src="/logos/moi-primary.svg" alt="Ministry of Interior" class="account-brand-moi" width="141" height="41" />
       <h1>Settings</h1>
     </div>
     <p id="mode-hint">Profile, password, and two-factor authentication.</p>
@@ -393,9 +393,12 @@
       window.__touchSignupDisabled = !!j.signupDisabled;
       const tabRegisterEl = document.getElementById('tab-register');
       if (tabRegisterEl) tabRegisterEl.classList.toggle('hidden', window.__touchSignupDisabled);
-      if (j.storiesUseDatabase === false) {
-        document.getElementById('mode-hint').textContent = 'Database auth is disabled on this server.';
-        postEmbedHeightToParent();
+      if (j.storiesUseDatabase === false && j.authAvailable === false) {
+        window.location.replace('/pages/home.html');
+        return;
+      }
+      if (j.fileAuthMode) {
+        window.location.replace('/pages/login.html');
         return;
       }
       if (

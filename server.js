@@ -1,13 +1,36 @@
 require('dotenv').config();
 
+function hasRelationalDbEnv() {
+  return !!(
+    process.env.DATABASE_URL ||
+    (process.env.ORACLE_USER &&
+      process.env.ORACLE_PASSWORD &&
+      process.env.ORACLE_CONNECT_STRING)
+  );
+}
+
 let touchDb = null;
-if (process.env.DATABASE_URL) {
+if (hasRelationalDbEnv()) {
   try {
     touchDb = require('./lib/touch-db');
   } catch (e) {
-    console.error('[db] DATABASE_URL is set but lib/touch-db failed to load. Run: npm install pg argon2');
+    console.error('[db] DATABASE_URL or Oracle env is set but lib/touch-db failed to load. Run: npm install pg oracledb argon2');
     console.error(e);
     process.exit(1);
+  }
+}
+
+/** Optional JSON users when stories stay on disk — see lib/touch-file-auth.js */
+let touchFileAuth = null;
+if (!hasRelationalDbEnv()) {
+  try {
+    touchFileAuth = require('./lib/touch-file-auth');
+    if (touchFileAuth.isEnabled()) {
+      const opt = touchFileAuth.isOptional() ? 'anonymous+login' : 'login-required';
+      console.log('[file-auth] User list enabled (' + opt + '). Set TOUCH_FILE_AUTH_OPTIONAL=1 to allow API access without signing in.');
+    }
+  } catch (e) {
+    console.warn('[file-auth] Could not load lib/touch-file-auth:', e.message);
   }
 }
 
@@ -32,7 +55,7 @@ function sendBasemapTemplatesApiDisabled(res) {
   addSecurityHeaders(res);
   res.writeHead(503, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({
-    error: 'Basemap templates require PostgreSQL. Set DATABASE_URL and deploy a server build that includes this API.',
+    error: 'Basemap templates require a relational database. Set DATABASE_URL (PostgreSQL) or ORACLE_* (Oracle 23ai) and deploy a server build that includes this API.',
     code: 'basemap_templates_db_disabled'
   }));
 }
@@ -1150,10 +1173,26 @@ function scanPresetDirsForIdMatch(canonicalId) {
       const f = files[fi];
       try {
         const data = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
-        if (isStoryBundleJson(data)) continue;
-        if (data && data.id === canonicalId) return path.join(dir, f);
+        if (!isStoryBundleJson(data)) continue;
+        if (data && String(data.id) === String(canonicalId)) return path.join(dir, f);
       } catch (_) {}
     }
+  }
+  return null;
+}
+
+/** Bundle JSON path + directory name under assets/scenes (filename may differ from data.id). */
+function resolveStoryBundleFileAndDiskId(rawId) {
+  if (!rawId || String(rawId).includes('..') || String(rawId).includes('/')) return null;
+  const safe = safePresetId(rawId);
+  if (!safe) return null;
+  const hit = findPresetFilePath(safe);
+  if (hit) {
+    return { filePath: hit.path, diskId: path.basename(hit.path, '.json') };
+  }
+  const scanned = scanPresetDirsForIdMatch(safe);
+  if (scanned) {
+    return { filePath: scanned, diskId: path.basename(scanned, '.json') };
   }
   return null;
 }
@@ -1176,6 +1215,26 @@ function findSceneFileById(sceneId) {
     } catch (_) {}
   }
   return null;
+}
+
+function fileAuthGateList(req, res) {
+  if (!touchFileAuth || !touchFileAuth.isEnabled()) return { ok: true, user: null };
+  return touchFileAuth.gateListRequest(req, res);
+}
+function fileAuthGateStory(req, res, storyId) {
+  if (!touchFileAuth || !touchFileAuth.isEnabled()) return { ok: true, user: null };
+  const sid = safePresetId(storyId);
+  if (!sid) {
+    addSecurityHeaders(res);
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Invalid story id' }));
+    return { ok: false, user: null };
+  }
+  return touchFileAuth.gateStoryRequest(req, res, sid);
+}
+function fileAuthFilterBundleList(list, user) {
+  if (!touchFileAuth || !touchFileAuth.isEnabled() || !user) return list;
+  return touchFileAuth.filterStoryBundleList(list, user);
 }
 
 // POST /api/stories/save   → write/overwrite a story JSON file
@@ -1212,6 +1271,8 @@ function handleStorySave(req, res) {
     delete story.touchPresetStorage;
     const safeId = story.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
     story.id = safeId;
+    const gs = fileAuthGateStory(req, res, safeId);
+    if (!gs.ok) return;
     try { fs.mkdirSync(STORY_BUNDLES_DIR, { recursive: true }); } catch (_) {}
     const filePath = path.join(STORY_BUNDLES_DIR, safeId + '.json');
     fs.writeFile(filePath, JSON.stringify(story, null, 2), err => {
@@ -1237,6 +1298,8 @@ function handleStoryDelete(req, res, id) {
     return res.end(JSON.stringify({ error: 'Invalid id' }));
   }
   const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  const gs = fileAuthGateStory(req, res, safeId);
+  if (!gs.ok) return;
   const hit = findPresetFilePath(safeId);
   const filePath = hit ? hit.path : scanPresetDirsForIdMatch(safeId);
   if (!filePath) {
@@ -1261,6 +1324,12 @@ function handleStoryDelete(req, res, id) {
 // DELETE /api/stories/all   → remove all story files and reset slots + home
 function handleStoriesDeleteAll(req, res) {
   addSecurityHeaders(res);
+  const gl = fileAuthGateList(req, res);
+  if (!gl.ok) return;
+  if (gl.user && gl.user.storyIds != null) {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'Deleting all stories requires full access' }));
+  }
   const dirs = [STORY_BUNDLES_DIR];
   let deleted = 0;
   dirs.forEach(storiesDir => {
@@ -1408,12 +1477,16 @@ function pruneStoryIdFromSlotsAndHome(storyId) {
 }
 
 function handleSlotsGet(req, res) {
+  const gl = fileAuthGateList(req, res);
+  if (!gl.ok) return;
   addSecurityHeaders(res);
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(normalizeSlotsFilePayload(readSlots(), DEFAULT_SLOTS, QUICK_SLOT_CAP)));
 }
 
 function handleSlotsPost(req, res) {
+  const gl = fileAuthGateList(req, res);
+  if (!gl.ok) return;
   addSecurityHeaders(res);
   let body = '';
   let rejected = false;
@@ -1443,6 +1516,8 @@ function handleSlotsPost(req, res) {
 }
 
 function handleSlotAssign(req, res, slotN) {
+  const gl = fileAuthGateList(req, res);
+  if (!gl.ok) return;
   addSecurityHeaders(res);
   let body = '';
   let rejected = false;
@@ -1476,12 +1551,16 @@ function handleSlotAssign(req, res, slotN) {
 }
 
 function handleHomeGet(req, res) {
+  const gl = fileAuthGateList(req, res);
+  if (!gl.ok) return;
   addSecurityHeaders(res);
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ storyId: readHome() }));
 }
 
 function handleHomePost(req, res) {
+  const gl = fileAuthGateList(req, res);
+  if (!gl.ok) return;
   addSecurityHeaders(res);
   let body = '';
   let rejected = false;
@@ -1512,6 +1591,92 @@ function handleHomePost(req, res) {
 
 // ── Story bundles (named groups: basemap + scene order + P1–P12 quick slots) ─────────────────
 // Files live under STORY_BUNDLES_DIR (assets/stories/). See migrateStoryBundlesLayoutIfNeeded().
+
+/** Slippy-map tile for one raster preview (matches /tiles/sat proxy). */
+function _storyCardThumbnailUrlFromLatLngZoom(lat, lng, zoom) {
+  const z = Number.isFinite(zoom)
+    ? Math.max(2, Math.min(14, Math.round(zoom)))
+    : 10;
+  const latClamped = Math.max(-85, Math.min(85, lat));
+  const lngClamped = Math.max(-180, Math.min(180, lng));
+  const latRad = (latClamped * Math.PI) / 180;
+  const n = Math.pow(2, z);
+  const x = Math.floor(((lngClamped + 180) / 360) * n);
+  const y = Math.floor(
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n
+  );
+  return '/tiles/sat/' + z + '/' + x + '/' + y + '.png';
+}
+
+/**
+ * Which scene’s saved map view drives the Story Build card thumbnail:
+ * 1) bundle.thumbnailSceneId (explicit), else 2) P1 quick slot, else 3) first sceneIds entry, else first file on disk.
+ */
+function pickSceneIdForStoryThumbnail(sid, storyObj) {
+  if (!sid || !storyObj || typeof storyObj !== 'object') return '';
+  const tryFile = id => {
+    const sc = safeSceneId(id);
+    if (!sc) return '';
+    try {
+      if (fs.existsSync(path.join(SCENES_DIR, sid, sc + '.json'))) return sc;
+    } catch (_) {}
+    return '';
+  };
+  const pref = storyObj.thumbnailSceneId != null ? String(storyObj.thumbnailSceneId).trim() : '';
+  if (pref) {
+    const t = tryFile(pref);
+    if (t) return t;
+  }
+  const qs = storyObj.quickSlots && typeof storyObj.quickSlots === 'object' ? storyObj.quickSlots : null;
+  if (qs && qs['1']) {
+    const t = tryFile(qs['1']);
+    if (t) return t;
+  }
+  const ids = Array.isArray(storyObj.sceneIds) ? storyObj.sceneIds.map((x) => String(x)) : [];
+  for (let i = 0; i < ids.length; i++) {
+    const t = tryFile(ids[i]);
+    if (t) return t;
+  }
+  try {
+    const dir = path.join(SCENES_DIR, sid);
+    if (fs.existsSync(dir)) {
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+      if (files.length) return String(files[0]).replace(/\.json$/i, '');
+    }
+  } catch (_) {}
+  return '';
+}
+
+/**
+ * Preview image for Story Build cards: chosen scene’s payload.view (sat tile), else Qatar default when a scene exists.
+ */
+function readStoryCardThumbnailUrl(storyId, storyObj) {
+  const sid = safePresetId(storyId);
+  if (!sid || !storyObj || typeof storyObj !== 'object') return null;
+  const firstSceneId = pickSceneIdForStoryThumbnail(sid, storyObj);
+  let lat;
+  let lng;
+  let zoom;
+  if (firstSceneId) {
+    try {
+      const fp = path.join(SCENES_DIR, sid, firstSceneId + '.json');
+      const row = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      const p = row && row.payload && typeof row.payload === 'object' ? row.payload : {};
+      const v = p.view || (row.view && typeof row.view === 'object' ? row.view : {});
+      lat = Number(v.lat);
+      lng = Number(v.lng);
+      zoom = Number(v.zoom);
+    } catch (_) {}
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    if (!firstSceneId) return null;
+    lat = 25.3;
+    lng = 51.02;
+    zoom = 9.25;
+  }
+  if (!Number.isFinite(zoom)) zoom = 9.25;
+  return _storyCardThumbnailUrlFromLatLngZoom(lat, lng, zoom);
+}
 
 function ensureFileStoryHomeScene(storyId) {
   const sid = safePresetId(storyId);
@@ -1567,6 +1732,8 @@ function ensureFileStoryHomeScene(storyId) {
 }
 
 function handleStoryBundlesListFile(req, res) {
+  const gl = fileAuthGateList(req, res);
+  if (!gl.ok) return;
   addSecurityHeaders(res);
   let files;
   try {
@@ -1596,15 +1763,24 @@ function handleStoryBundlesListFile(req, res) {
             : 0;
         }
       } catch (_) {}
+      let thumbnailUrl = null;
+      try {
+        thumbnailUrl = readStoryCardThumbnailUrl(data.id || filename.replace('.json', ''), data);
+      } catch (_) {}
       list.push({
         id: data.id || filename.replace('.json', ''),
         name: data.name || filename.replace('.json', ''),
         updatedAt: data.updatedAt || null,
         homeSceneId,
+        thumbnailSceneId:
+          data.thumbnailSceneId != null && String(data.thumbnailSceneId).trim() !== ''
+            ? String(data.thumbnailSceneId).trim()
+            : null,
         visibleSlotCount: Math.max(1, Math.min(12, Number(data.visibleSlotCount) || MAX_SCENES_PER_STORY)),
         homeName: data.home && data.home.name ? data.home.name : '',
         slotCount: filled,
-        sceneCount
+        sceneCount,
+        thumbnailUrl
       });
     } catch (e) { /* skip */ }
   });
@@ -1613,17 +1789,21 @@ function handleStoryBundlesListFile(req, res) {
     const tb = b.updatedAt ? Date.parse(b.updatedAt) : 0;
     return tb - ta || a.name.localeCompare(b.name);
   });
+  const out = fileAuthFilterBundleList(list, gl.user);
   res.writeHead(200, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(list));
+  res.end(JSON.stringify(out));
 }
 
 function handleStoryBundleReadFile(req, res, id) {
-  addSecurityHeaders(res);
   if (!id || id.includes('..') || id.includes('/')) {
+    addSecurityHeaders(res);
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Invalid id' }));
   }
   const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  const gs = fileAuthGateStory(req, res, safeId);
+  if (!gs.ok) return;
+  addSecurityHeaders(res);
   try { ensureFileStoryHomeScene(safeId); } catch (_) {}
   const filePath = path.join(STORY_BUNDLES_DIR, safeId + '.json');
   fs.readFile(filePath, (err, data) => {
@@ -1637,8 +1817,8 @@ function handleStoryBundleReadFile(req, res, id) {
 }
 
 function handleStoryBundleSaveFile(req, res) {
-  addSecurityHeaders(res);
   if (req.method !== 'POST') {
+    addSecurityHeaders(res);
     res.writeHead(405, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'POST only' }));
   }
@@ -1656,6 +1836,7 @@ function handleStoryBundleSaveFile(req, res) {
   });
   req.on('end', () => {
     if (rejected || res.writableEnded) return;
+    addSecurityHeaders(res);
     let bundle;
     try { bundle = JSON.parse(body); } catch (e) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1673,13 +1854,29 @@ function handleStoryBundleSaveFile(req, res) {
     bundle.name = nv.name;
     const safeId = String(bundle.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
     bundle.id = safeId;
+    const gs = fileAuthGateStory(req, res, safeId);
+    if (!gs.ok) return;
     const filePath = path.join(STORY_BUNDLES_DIR, safeId + '.json');
     bundle.sceneIds = Array.isArray(bundle.sceneIds)
       ? bundle.sceneIds.map((x) => safeSceneId(x)).filter(Boolean)
       : [];
+    if (bundle.thumbnailSceneId != null && String(bundle.thumbnailSceneId).trim() !== '') {
+      const ts = safeSceneId(bundle.thumbnailSceneId);
+      const tpath = path.join(SCENES_DIR, safeId, ts + '.json');
+      if (ts && fs.existsSync(tpath)) bundle.thumbnailSceneId = ts;
+      else delete bundle.thumbnailSceneId;
+    } else {
+      delete bundle.thumbnailSceneId;
+    }
     bundle.homeSceneId = null;
     delete bundle.homeScenePayload;
-    bundle.updatedAt = new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    bundle.updatedAt = nowIso;
+    if (!bundle.createdAt) bundle.createdAt = nowIso;
+    if (fileStoryDisplayNameTaken(safeId, bundle.name)) {
+      res.writeHead(409, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'A story with this name already exists' }));
+    }
     try { fs.mkdirSync(STORY_BUNDLES_DIR, { recursive: true }); } catch (_) {}
     fs.writeFile(filePath, JSON.stringify(bundle, null, 2), err => {
       if (err) {
@@ -1719,16 +1916,20 @@ function fileStoryDisplayNameTaken(excludeSafeId, displayName) {
 }
 
 function handleStoryBundlePatchFile(req, res, id) {
-  addSecurityHeaders(res);
   if (req.method !== 'PATCH' && req.method !== 'PUT') {
+    addSecurityHeaders(res);
     res.writeHead(405, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Method not allowed' }));
   }
   if (!id || id.includes('..') || id.includes('/')) {
+    addSecurityHeaders(res);
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Invalid id' }));
   }
   const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  const gs = fileAuthGateStory(req, res, safeId);
+  if (!gs.ok) return;
+  addSecurityHeaders(res);
   let body = '';
   let rejected = false;
   req.on('data', (chunk) => {
@@ -1750,18 +1951,11 @@ function handleStoryBundlePatchFile(req, res, id) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Invalid JSON' }));
     }
-    if (parsed.name == null) {
+    const hasName = parsed.name != null;
+    const hasThumb = Object.prototype.hasOwnProperty.call(parsed, 'thumbnailSceneId');
+    if (!hasName && !hasThumb) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Nothing to update' }));
-    }
-    const nv = validatedFileStoryOrSceneName(parsed.name, 'Story name');
-    if (!nv.ok) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: nv.error }));
-    }
-    if (fileStoryDisplayNameTaken(safeId, nv.name)) {
-      res.writeHead(409, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: 'A story with this name already exists' }));
     }
     const filePath = path.join(STORY_BUNDLES_DIR, safeId + '.json');
     let storyObj;
@@ -1775,7 +1969,31 @@ function handleStoryBundlePatchFile(req, res, id) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Invalid story file' }));
     }
-    storyObj.name = nv.name;
+    if (hasName) {
+      const nv = validatedFileStoryOrSceneName(parsed.name, 'Story name');
+      if (!nv.ok) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: nv.error }));
+      }
+      if (fileStoryDisplayNameTaken(safeId, nv.name)) {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'A story with this name already exists' }));
+      }
+      storyObj.name = nv.name;
+    }
+    if (hasThumb) {
+      if (parsed.thumbnailSceneId == null || parsed.thumbnailSceneId === '') {
+        delete storyObj.thumbnailSceneId;
+      } else {
+        const ts = safeSceneId(parsed.thumbnailSceneId);
+        const sceneFp = path.join(SCENES_DIR, safeId, ts + '.json');
+        if (!ts || !fs.existsSync(sceneFp)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Invalid thumbnail scene' }));
+        }
+        storyObj.thumbnailSceneId = ts;
+      }
+    }
     storyObj.updatedAt = new Date().toISOString();
     try {
       fs.writeFileSync(filePath, JSON.stringify(storyObj, null, 2));
@@ -1784,17 +2002,27 @@ function handleStoryBundlePatchFile(req, res, id) {
       return res.end(JSON.stringify({ error: e.message || 'Save failed' }));
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, id: safeId, name: nv.name }));
+    res.end(
+      JSON.stringify({
+        ok: true,
+        id: safeId,
+        name: storyObj.name,
+        thumbnailSceneId: storyObj.thumbnailSceneId != null ? storyObj.thumbnailSceneId : null
+      })
+    );
   });
 }
 
 function handleStoryBundleDeleteFile(req, res, id) {
-  addSecurityHeaders(res);
   if (!id || id.includes('..') || id.includes('/')) {
+    addSecurityHeaders(res);
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Invalid id' }));
   }
   const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  const gs = fileAuthGateStory(req, res, safeId);
+  if (!gs.ok) return;
+  addSecurityHeaders(res);
   const filePath = path.join(STORY_BUNDLES_DIR, safeId + '.json');
   fs.unlink(filePath, err => {
     if (err) {
@@ -1817,7 +2045,8 @@ function handleStoryBundleDeleteFile(req, res, id) {
 
 /**
  * POST /api/story-bundles/:id/duplicate — copy bundle + scene files under a new story id.
- * Toolbar slots are cleared (P1–P12); scene payloads and order are preserved with new scene ids.
+ * The source story JSON and scene files are read-only; the duplicate is a new id + new scene files.
+ * Embedded `slots` are cleared; `quickSlots` (P1–P12 scene ids) are remapped to new scene ids so the map toolbar resolves names.
  */
 function handleStoryBundleDuplicateFile(req, res, sourceId) {
   addSecurityHeaders(res);
@@ -1829,12 +2058,19 @@ function handleStoryBundleDuplicateFile(req, res, sourceId) {
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Invalid id' }));
   }
-  const safeSource = safePresetId(sourceId);
-  if (!safeSource) {
-    res.writeHead(400, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ error: 'Invalid id' }));
+  const resolved = resolveStoryBundleFileAndDiskId(sourceId);
+  if (!resolved) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'Not found' }));
   }
-  const storyPath = path.join(STORY_BUNDLES_DIR, safeSource + '.json');
+  const safeSource = resolved.diskId;
+  const gs = fileAuthGateStory(req, res, safeSource);
+  if (!gs.ok) return;
+  if (gs.user && gs.user.storyIds != null) {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'Duplicating stories requires full story access' }));
+  }
+  const storyPath = resolved.filePath;
   let storyObj;
   try {
     storyObj = JSON.parse(fs.readFileSync(storyPath, 'utf8'));
@@ -1847,30 +2083,85 @@ function handleStoryBundleDuplicateFile(req, res, sourceId) {
     return res.end(JSON.stringify({ error: 'Invalid story file' }));
   }
 
-  const safeNew =
-    'st_' +
-    Date.now().toString(36) +
-    '_' +
-    Math.random().toString(36).slice(2, 10);
-  const safeNewId = String(safeNew).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
-
-  const baseLabel = 'Copy of ' + String(storyObj.name || 'Story').trim();
-  let dupName = baseLabel;
-  let n = 2;
-  for (;;) {
-    const nv = validatedFileStoryOrSceneName(dupName, 'Story name');
-    if (!nv.ok) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: nv.error }));
+  let body = '';
+  let rejected = false;
+  req.on('data', chunk => {
+    if (rejected) return;
+    body += chunk;
+    if (body.length > MAX_STORY_BUNDLE_BODY_BYTES) {
+      rejected = true;
+      res.writeHead(413, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Payload too large' }));
+      req.pause();
     }
-    if (!fileStoryDisplayNameTaken(safeNewId, nv.name)) {
-      dupName = nv.name;
-      break;
+  });
+  req.on('end', () => {
+    if (rejected || res.writableEnded) return;
+    let requestedName = null;
+    let requestedDefaultBasemap = null;
+    let requestedMapboxStyleUrl = null;
+    try {
+      const j = JSON.parse(body || '{}');
+      if (j && j.name != null && String(j.name).trim() !== '') {
+        requestedName = String(j.name).trim();
+      }
+      if (j && j.defaultBasemap != null && String(j.defaultBasemap).trim() !== '') {
+        const d = String(j.defaultBasemap).trim().toLowerCase();
+        const allowed = new Set(['basemap', 'satellite', 'dark', 'light']);
+        if (!allowed.has(d)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Invalid defaultBasemap' }));
+        }
+        requestedDefaultBasemap = d;
+      }
+      if (j && j.mapboxStyleUrl != null && String(j.mapboxStyleUrl).trim() !== '') {
+        const u = String(j.mapboxStyleUrl).trim();
+        if (u.indexOf('mapbox://') === 0 || u.indexOf('https://') === 0) {
+          requestedMapboxStyleUrl = u.slice(0, 2048);
+        }
+      }
+    } catch (_) {
+      /* ignore */
     }
-    dupName = baseLabel + ' (' + n + ')';
-    n++;
-  }
 
+    const safeNew =
+      'st_' +
+      Date.now().toString(36) +
+      '_' +
+      Math.random().toString(36).slice(2, 10);
+    const safeNewId = String(safeNew).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+
+    const fallbackBase = 'Copy of ' + String(storyObj.name || 'Story').trim();
+    const baseLabel = requestedName ? requestedName : fallbackBase;
+    let dupName = baseLabel;
+    let n = 2;
+    for (;;) {
+      const nv = validatedFileStoryOrSceneName(dupName, 'Story name');
+      if (!nv.ok) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: nv.error }));
+      }
+      if (!fileStoryDisplayNameTaken(safeNewId, nv.name)) {
+        dupName = nv.name;
+        break;
+      }
+      dupName = baseLabel + ' (' + n + ')';
+      n++;
+    }
+
+    finishStoryBundleDuplicateAfterName(
+      res,
+      safeSource,
+      storyObj,
+      safeNewId,
+      dupName,
+      requestedDefaultBasemap,
+      requestedMapboxStyleUrl
+    );
+  });
+}
+
+function finishStoryBundleDuplicateAfterName(res, safeSource, storyObj, safeNewId, dupName, defaultBasemapOverride, mapboxStyleUrlOverride) {
   const sourceDir = path.join(SCENES_DIR, safeSource);
   const sceneIdsOrder = Array.isArray(storyObj.sceneIds) ? storyObj.sceneIds.map((x) => String(x)) : [];
   let diskIds = [];
@@ -1937,6 +2228,37 @@ function handleStoryBundleDuplicateFile(req, res, sourceId) {
   const newBundle = JSON.parse(JSON.stringify(storyObj));
   newBundle.id = safeNewId;
   newBundle.name = dupName;
+  if (defaultBasemapOverride && typeof defaultBasemapOverride === 'string') {
+    const prev = newBundle.payload && typeof newBundle.payload === 'object' ? newBundle.payload : {};
+    newBundle.payload = Object.assign({}, prev, { defaultBasemap: defaultBasemapOverride });
+    const d = String(defaultBasemapOverride).trim().toLowerCase();
+    const type =
+      d === 'satellite' || d === 'sat'
+        ? 'satellite'
+        : d === 'dark'
+          ? 'dark'
+          : d === 'light'
+            ? 'light'
+            : 'basemap';
+    const prevEnv =
+      newBundle.basemapEnvelope && typeof newBundle.basemapEnvelope === 'object' ? newBundle.basemapEnvelope : {};
+    const prevTbs =
+      prevEnv.touchBasemapSettings && typeof prevEnv.touchBasemapSettings === 'object'
+        ? prevEnv.touchBasemapSettings
+        : {};
+    const prevBm = prevTbs.basemap && typeof prevTbs.basemap === 'object' ? prevTbs.basemap : {};
+    const nextBm = Object.assign({}, prevBm, { type });
+    if (type === 'basemap' && mapboxStyleUrlOverride && typeof mapboxStyleUrlOverride === 'string') {
+      nextBm.mapboxStyleUrl = mapboxStyleUrlOverride;
+    } else if (type !== 'basemap') {
+      delete nextBm.mapboxStyleUrl;
+    }
+    newBundle.basemapEnvelope = Object.assign({}, prevEnv, {
+      touchBasemapSettings: Object.assign({}, prevTbs, {
+        basemap: nextBm
+      })
+    });
+  }
   newBundle.sceneIds = newSceneIds;
   let newHome = null;
   if (storyObj.homeSceneId != null && idMap[String(storyObj.homeSceneId)]) {
@@ -1947,6 +2269,22 @@ function handleStoryBundleDuplicateFile(req, res, sourceId) {
   newBundle.homeSceneId = newHome;
   newBundle.slots = Array.from({ length: 12 }, () => null);
   delete newBundle.homeScenePayload;
+  // Remap P1–P12 quick slot scene ids — a deep copy of the bundle would leave OLD scene ids that
+  // do not exist under the new story, so loadSlots() resolves every slot to empty on the map toolbar.
+  newBundle.quickSlots = {};
+  if (storyObj.quickSlots && typeof storyObj.quickSlots === 'object') {
+    Object.keys(storyObj.quickSlots).forEach((k) => {
+      const oldScid = storyObj.quickSlots[k];
+      if (oldScid == null || String(oldScid).trim() === '') return;
+      const nu = idMap[String(oldScid)];
+      if (nu) newBundle.quickSlots[k] = nu;
+    });
+  }
+  if (storyObj.thumbnailSceneId && idMap[String(storyObj.thumbnailSceneId)]) {
+    newBundle.thumbnailSceneId = idMap[String(storyObj.thumbnailSceneId)];
+  } else {
+    delete newBundle.thumbnailSceneId;
+  }
   newBundle.updatedAt = new Date().toISOString();
 
   const outPath = path.join(STORY_BUNDLES_DIR, safeNewId + '.json');
@@ -1963,12 +2301,15 @@ function handleStoryBundleDuplicateFile(req, res, sourceId) {
 }
 
 function handleStoryBundleScenesListFile(req, res, storyId) {
-  addSecurityHeaders(res);
   const sid = safePresetId(storyId);
   if (!sid) {
+    addSecurityHeaders(res);
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Invalid story id' }));
   }
+  const gs = fileAuthGateStory(req, res, sid);
+  if (!gs.ok) return;
+  addSecurityHeaders(res);
   ensureFileStoryHomeScene(sid);
   const dir = path.join(SCENES_DIR, sid);
   let order = [];
@@ -2031,6 +2372,14 @@ function fileStorySceneNameExists(storyId, wantedName, excludeSceneId) {
 }
 
 function handleStoryBundleSceneCreateFile(req, res, storyId) {
+  const sid0 = safePresetId(storyId);
+  if (!sid0) {
+    addSecurityHeaders(res);
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'Invalid story id' }));
+  }
+  const gs0 = fileAuthGateStory(req, res, sid0);
+  if (!gs0.ok) return;
   addSecurityHeaders(res);
   let body = '';
   let rejected = false;
@@ -2051,11 +2400,7 @@ function handleStoryBundleSceneCreateFile(req, res, storyId) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Invalid JSON' }));
     }
-    const sid = safePresetId(storyId);
-    if (!sid) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: 'Invalid story id' }));
-    }
+    const sid = sid0;
     const nv = validatedFileStoryOrSceneName((payload && payload.name) || '', 'Scene name');
     if (!nv.ok) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -2117,13 +2462,16 @@ function handleStoryBundleSceneCreateFile(req, res, storyId) {
 }
 
 function handleStoryBundleSceneGetFile(req, res, storyId, sceneId) {
-  addSecurityHeaders(res);
   const sid = safePresetId(storyId);
   const scid = safeSceneId(sceneId);
   if (!sid || !scid) {
+    addSecurityHeaders(res);
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Invalid id' }));
   }
+  const gs = fileAuthGateStory(req, res, sid);
+  if (!gs.ok) return;
+  addSecurityHeaders(res);
   const fp = path.join(SCENES_DIR, sid, scid + '.json');
   fs.readFile(fp, (err, data) => {
     if (err) {
@@ -2147,13 +2495,16 @@ function handleStoryBundleSceneGetFile(req, res, storyId, sceneId) {
 }
 
 function handleStoryBundleScenePatchFile(req, res, storyId, sceneId) {
-  addSecurityHeaders(res);
   const sid = safePresetId(storyId);
   const scid = safeSceneId(sceneId);
   if (!sid || !scid) {
+    addSecurityHeaders(res);
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Invalid id' }));
   }
+  const gs = fileAuthGateStory(req, res, sid);
+  if (!gs.ok) return;
+  addSecurityHeaders(res);
   const fp = path.join(SCENES_DIR, sid, scid + '.json');
   let body = '';
   let rejected = false;
@@ -2208,13 +2559,16 @@ function handleStoryBundleScenePatchFile(req, res, storyId, sceneId) {
 }
 
 function handleStoryBundleSceneDeleteFile(req, res, storyId, sceneId) {
-  addSecurityHeaders(res);
   const sid = safePresetId(storyId);
   const scid = safeSceneId(sceneId);
   if (!sid || !scid) {
+    addSecurityHeaders(res);
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Invalid id' }));
   }
+  const gs = fileAuthGateStory(req, res, sid);
+  if (!gs.ok) return;
+  addSecurityHeaders(res);
   const fp = path.join(SCENES_DIR, sid, scid + '.json');
   try {
     const storyPath = path.join(STORY_BUNDLES_DIR, sid + '.json');
@@ -2240,6 +2594,9 @@ function handleStoryBundleSceneDeleteFile(req, res, storyId, sceneId) {
           if (String(storyObj.quickSlots[k]) === scid) delete storyObj.quickSlots[k];
         });
       }
+      if (storyObj.thumbnailSceneId && String(storyObj.thumbnailSceneId) === scid) {
+        delete storyObj.thumbnailSceneId;
+      }
       storyObj.updatedAt = new Date().toISOString();
       fs.writeFileSync(storyPath, JSON.stringify(storyObj, null, 2));
     } catch (_) {}
@@ -2249,6 +2606,8 @@ function handleStoryBundleSceneDeleteFile(req, res, storyId, sceneId) {
 }
 
 function handleStoriesList(req, res) {
+  const gl = fileAuthGateList(req, res);
+  if (!gl.ok) return;
   addSecurityHeaders(res);
   const byId = new Map();
   const scanOrder = [['story', STORY_BUNDLES_DIR]];
@@ -2298,8 +2657,12 @@ function handleStoriesList(req, res) {
       } catch (_) { /* skip malformed */ }
     });
   });
-  const list = Array.from(byId.values());
+  let list = Array.from(byId.values());
   list.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  if (gl.user && gl.user.storyIds != null) {
+    const allow = new Set(gl.user.storyIds.map(String));
+    list = list.filter((row) => allow.has(String(row.touchStoryBundleId || row.id)));
+  }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(list));
 }
@@ -2379,6 +2742,8 @@ function handleStoryPromoteFile(req, res) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Missing id' }));
     }
+    const gs = fileAuthGateStory(req, res, safeId);
+    if (!gs.ok) return;
     const hit = findPresetFilePath(safeId) || scanPresetDirsForIdMatch(safeId);
     if (!hit) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -2390,8 +2755,8 @@ function handleStoryPromoteFile(req, res) {
 }
 
 function handleStoryFile(req, res, id) {
-  addSecurityHeaders(res);
   if (!id || id.includes('..') || id.includes('/')) {
+    addSecurityHeaders(res);
     res.writeHead(400, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Invalid id' }));
   }
@@ -2402,9 +2767,22 @@ function handleStoryFile(req, res, id) {
   if (!filePath) filePath = scanPresetDirsForIdMatch(safeId);
   if (!filePath && String(raw).startsWith('sc_')) filePath = findSceneFileById(raw);
   if (!filePath) {
+    addSecurityHeaders(res);
     res.writeHead(404, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ error: 'Not found' }));
   }
+  let gateStoryId = safeId;
+  try {
+    const sceneParent = path.dirname(filePath);
+    if (sceneParent.startsWith(SCENES_DIR)) {
+      const rel = path.relative(SCENES_DIR, sceneParent);
+      const first = String(rel).split(path.sep)[0];
+      if (first) gateStoryId = first;
+    }
+  } catch (_) {}
+  const gs = fileAuthGateStory(req, res, gateStoryId);
+  if (!gs.ok) return;
+  addSecurityHeaders(res);
   fs.readFile(filePath, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'Not found' })); }
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -2479,14 +2857,35 @@ const server = http.createServer((req, res) => {
       res.writeHead(302, { Location: '/pages/settings.html' + qOnly });
       return res.end();
     }
+    /* Former Phase-1 ops shell removed — traffic/city features target map-first. */
+    if (p === '/ops' || p === '/ops/' || p === '/ops.html' || p === '/pages/ops.html') {
+      addSecurityHeaders(res);
+      res.writeHead(302, { Location: '/pages/home.html' + qOnly });
+      return res.end();
+    }
     // Map shell: `/basemap/`, `/basemap`, `/basemap.html` → `pages/basemap.html` (avoid static handler hitting `basemap/` as a directory → Not Found).
     const basemapNorm = (decodedPathname || '').replace(/\/+$/, '');
     if (basemapNorm === '/basemap' || basemapNorm === '/basemap.html') {
       return sendProjectHtml(req, res, path.join('pages', 'basemap.html'), { noStore: false, injectSignupBoot: false });
     }
-    if (p === '/layer' || p === '/layer/' || p === '/layer.html') {
+    if (
+      p === '/layer' ||
+      p === '/layer/' ||
+      p === '/layer.html' ||
+      p === '/pages/layer.html'
+    ) {
       addSecurityHeaders(res);
-      res.writeHead(302, { Location: '/pages/layer.html' + qOnly });
+      res.writeHead(302, { Location: '/pages/home.html' + qOnly });
+      return res.end();
+    }
+    if (
+      p === '/basemap-settings' ||
+      p === '/basemap-settings/' ||
+      p === '/basemap-settings.html' ||
+      p === '/pages/basemap-settings.html'
+    ) {
+      addSecurityHeaders(res);
+      res.writeHead(302, { Location: '/pages/home.html' + qOnly });
       return res.end();
     }
     if (p === '/index.html') {
@@ -2502,13 +2901,63 @@ const server = http.createServer((req, res) => {
     return handleTileStatus(req, res);
   }
 
+  // Microsoft Entra ID (Azure AD) SSO — optional; see .env.example (TOUCH_ENTRA_*). Requires PostgreSQL/Oracle app DB.
+  let touchEntraConfig = null;
+  try {
+    touchEntraConfig = require('./lib/touch-entra-config');
+  } catch (e) {
+    touchEntraConfig = null;
+  }
+  if (decodedPathname === '/api/auth/sso-config' && req.method === 'GET') {
+    addSecurityHeaders(res);
+    const useDb = !!(touchDb && touchDb.isEnabled());
+    const eOn = !!(touchEntraConfig && touchEntraConfig.isConfigured());
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(
+      JSON.stringify({
+        entra: {
+          enabled: !!(useDb && eOn),
+          authorizeStartUrl: useDb && eOn ? '/api/auth/entra/start' : null
+        }
+      })
+    );
+  }
+  if (decodedPathname === '/api/auth/entra/start' && req.method === 'GET') {
+    try {
+      return require('./lib/touch-entra-oauth').handleEntraStart(req, res);
+    } catch (e) {
+      addSecurityHeaders(res);
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: e.message || 'SSO failed' }));
+    }
+  }
+  if (decodedPathname === '/api/auth/entra/callback' && req.method === 'GET') {
+    return require('./lib/touch-entra-oauth').handleEntraCallback(req, res);
+  }
+
   const useDbStories = !!(touchDb && touchDb.isEnabled());
 
   if (parsedUrl.pathname === '/api/auth/me' && req.method === 'GET') {
     if (useDbStories) return touchDb.handleAuthMe(req, res);
+    if (touchFileAuth && touchFileAuth.isEnabled()) return touchFileAuth.handleAuthMe(req, res);
     addSecurityHeaders(res);
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ storiesUseDatabase: false, signupDisabled: false, authenticated: false, user: null }));
+    return res.end(
+      JSON.stringify({
+        storiesUseDatabase: false,
+        authAvailable: false,
+        signupDisabled: false,
+        authenticated: false,
+        user: null,
+        entraSsoAvailable: false
+      })
+    );
+  }
+  if (!useDbStories && touchFileAuth && touchFileAuth.isEnabled() && parsedUrl.pathname === '/api/auth/login' && req.method === 'POST') {
+    return touchFileAuth.handleAuthLogin(req, res);
+  }
+  if (!useDbStories && touchFileAuth && touchFileAuth.isEnabled() && parsedUrl.pathname === '/api/auth/logout' && req.method === 'POST') {
+    return touchFileAuth.handleAuthLogout(req, res);
   }
   if (
     useDbStories &&
@@ -2654,20 +3103,27 @@ const server = http.createServer((req, res) => {
     return handlePoisFile(req, res, poiFileMatch[1]);
   }
 
-  if (parsedUrl.pathname === '/api/story-bundles' && req.method === 'GET') {
+  // Story-bundle API: decoded + trimmed path so routes match (encoded ids; avoid trailing-slash static 404).
+  const bundleApiPath = String(decodedPathname || '/').replace(/\/+$/, '') || '/';
+
+  if (useDbStories && touchDb.routeStoryBundleDbIfApplicable(req, res, bundleApiPath)) {
+    return;
+  }
+
+  if (bundleApiPath === '/api/story-bundles' && req.method === 'GET') {
     return handleStoryBundlesListFile(req, res);
   }
-  if (parsedUrl.pathname === '/api/story-bundles/save' && req.method === 'POST') {
+  if (bundleApiPath === '/api/story-bundles/save' && req.method === 'POST') {
     return handleStoryBundleSaveFile(req, res);
   }
-  const storyBundleScenesMatch = parsedUrl.pathname.match(/^\/api\/story-bundles\/([^/]+)\/scenes$/);
+  const storyBundleScenesMatch = bundleApiPath.match(/^\/api\/story-bundles\/([^/]+)\/scenes$/);
   if (storyBundleScenesMatch && req.method === 'GET') {
     return handleStoryBundleScenesListFile(req, res, storyBundleScenesMatch[1]);
   }
   if (storyBundleScenesMatch && req.method === 'POST') {
     return handleStoryBundleSceneCreateFile(req, res, storyBundleScenesMatch[1]);
   }
-  const storyBundleSceneOneMatch = parsedUrl.pathname.match(/^\/api\/story-bundles\/([^/]+)\/scenes\/([^/]+)$/);
+  const storyBundleSceneOneMatch = bundleApiPath.match(/^\/api\/story-bundles\/([^/]+)\/scenes\/([^/]+)$/);
   if (storyBundleSceneOneMatch) {
     const sid = storyBundleSceneOneMatch[1];
     const scid = storyBundleSceneOneMatch[2];
@@ -2675,11 +3131,11 @@ const server = http.createServer((req, res) => {
     if (req.method === 'PATCH' || req.method === 'PUT') return handleStoryBundleScenePatchFile(req, res, sid, scid);
     if (req.method === 'DELETE') return handleStoryBundleSceneDeleteFile(req, res, sid, scid);
   }
-  const storyBundleDuplicateMatch = parsedUrl.pathname.match(/^\/api\/story-bundles\/([^/]+)\/duplicate$/);
+  const storyBundleDuplicateMatch = bundleApiPath.match(/^\/api\/story-bundles\/([^/]+)\/duplicate$/);
   if (storyBundleDuplicateMatch && req.method === 'POST') {
     return handleStoryBundleDuplicateFile(req, res, storyBundleDuplicateMatch[1]);
   }
-  const storyBundleMatch = parsedUrl.pathname.match(/^\/api\/story-bundles\/([^/]+)$/);
+  const storyBundleMatch = bundleApiPath.match(/^\/api\/story-bundles\/([^/]+)$/);
   if (storyBundleMatch && req.method === 'GET') {
     return handleStoryBundleReadFile(req, res, storyBundleMatch[1]);
   }
@@ -2740,6 +3196,20 @@ const server = http.createServer((req, res) => {
     return handleTileStatus(req, res);
   }
 
+  // Unmatched /api/* — return JSON so clients never parse plain "Not Found" from static 404.
+  if ((decodedPathname || '').startsWith('/api/')) {
+    addSecurityHeaders(res);
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        error: 'Not found',
+        path: decodedPathname,
+        method: req.method || 'GET'
+      })
+    );
+    return;
+  }
+
   // Use decoded pathname so %20 → space and SVG/icon fetches match real filenames (see assets/icon_svgs).
   const staticBase = process.cwd();
   let rel = (decodedPathname || '/').replace(/^\/+/, '');
@@ -2765,7 +3235,11 @@ const server = http.createServer((req, res) => {
     addSecurityHeaders(res);
     res.setHeader('Content-Type', mimeType);
     const baseName = path.basename(filePath);
-    if (baseName === 'login.html' || baseName === 'settings.html' || baseName === 'home.html' || baseName === 'layer.html') {
+    if (
+      baseName === 'login.html' ||
+      baseName === 'settings.html' ||
+      baseName === 'home.html'
+    ) {
       res.setHeader('Cache-Control', 'no-store, max-age=0');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
@@ -2812,7 +3286,7 @@ async function startServer() {
     try {
       await touchDb.init();
     } catch (e) {
-      console.error('[db] PostgreSQL init failed:', e.message);
+      console.error('[db] Database init failed:', e.message);
       process.exit(1);
     }
   } else {
@@ -2823,10 +3297,15 @@ async function startServer() {
   server.listen(port, () => {
   console.log('Server running at http://localhost:' + port + '/  (→ /pages/home.html)');
   console.log(
-    'App pages:      /pages/home.html  /pages/login.html  /pages/basemap.html  /pages/layer.html  /pages/settings.html  (+ /home → same)'
+    'App pages:      /pages/home.html  /pages/login.html  /pages/basemap.html  /pages/settings.html  (+ /home → same)'
   );
   if (touchDb && touchDb.isEnabled()) {
-    console.log('Presets + auth:  PostgreSQL (DATABASE_URL). Sign in: /login/  ·  Settings: /settings/');
+    let dbLabel = 'PostgreSQL (DATABASE_URL)';
+    try {
+      const dbDriver = require('./lib/db-driver');
+      if (dbDriver.isOracle()) dbLabel = 'Oracle 23ai (ORACLE_USER / ORACLE_CONNECT_STRING)';
+    } catch (_) {}
+    console.log('Presets + auth:  ' + dbLabel + '. Sign in: /login/  ·  Settings: /settings/');
     console.log('Story bundles:   assets/stories/*.json (file API only; DB mode uses broadcasts + scenes)');
   } else {
     console.log('Stories/Scenes:  assets/stories + assets/scenes (+ assets/common/_home,_slots)');

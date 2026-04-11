@@ -18,6 +18,7 @@
     "gen-presets:slots": "node scripts/generate-random-presets.js --basemap=basemap --zoom=mix --count=4 --clean",
     "test:workflow:db": "node scripts/test-db-workflow.js",
     "test:workflow:file": "node scripts/test-file-workflow.js",
+    "hash-file-auth-password": "node scripts/hash-file-auth-password.js",
     "unused:move": "node scripts/move-to-unused-obsolete.cjs",
     "unused:restore": "node scripts/restore-from-unused-obsolete.cjs"
   },
@@ -32,6 +33,7 @@
   "dependencies": {
     "argon2": "^0.41.1",
     "dotenv": "^16.0.0",
+    "oracledb": "^6.10.0",
     "pg": "^8.13.1"
   }
 }

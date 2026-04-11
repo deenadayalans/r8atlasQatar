@@ -37,12 +37,33 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700&display=swap" rel="stylesheet">
+    <script>
+    (function () {
+      try {
+        var q = new URLSearchParams(window.location.search || '');
+        var layout = q.get('layout');
+        /* Story workspace: canonical URL always includes layout=scene-edit (left-docked panel). */
+        var wantStoryPanel = q.get('scene') === '1' || String(q.get('panel') || '').toLowerCase() === 'scene';
+        if (layout === 'scene-edit') {
+          document.documentElement.classList.add('touch-layout-scene-edit');
+        } else if (wantStoryPanel) {
+          q.set('layout', 'scene-edit');
+          document.documentElement.classList.add('touch-layout-scene-edit');
+          var tail = q.toString();
+          var next = window.location.pathname + (tail ? '?' + tail : '') + (window.location.hash || '');
+          window.history.replaceState({}, '', next);
+        }
+      } catch (e) {}
+    })();
+    </script>
     <!-- Core Styles -->
     <link rel="stylesheet" href="src/css/main.css">
     <link rel="stylesheet" href="src/css/toolbar.css">
     <link rel="stylesheet" href="src/css/pathanimations.css">
     <link rel="stylesheet" href="src/css/media.css">
     <link rel="stylesheet" href="src/css/telestration.css">
+    <!-- Last: story workspace (scene panel left, map center) must override main.css right-dock defaults -->
+    <link rel="stylesheet" href="src/css/scene-edit-layout.css" />
 
     <!-- Hide toolbar Scene (☰) before first paint if user turned it off (key must match TOUCH_SCENE_TOOLBAR_BTN_LS in debug-panel.js) -->
     <script>
@@ -51,9 +72,10 @@
         if (localStorage.getItem('touch_show_scene_toolbar_btn') === 'false') {
           document.documentElement.classList.add('touch-hide-scene-toolbar-btn');
         }
-        if (localStorage.getItem('touch_toolbar_layout') === 'modular') {
-          document.documentElement.classList.add('touch-toolbar-layout-modular');
-        }
+        document.documentElement.classList.add('touch-toolbar-layout-modular');
+        try {
+          localStorage.setItem('touch_toolbar_layout', 'modular');
+        } catch (eLs) {}
       } catch (e) {}
     })();
     </script>
@@ -102,7 +124,7 @@
     <div id="onair-minimap-wrap" class="onair-minimap-wrap" hidden aria-label="Locator map">
       <div class="onair-minimap-inner" role="presentation"></div>
     </div>
-    <!-- Return to Story Build: Live + power (always on basemap; story hint when active story known — app.js) -->
+    <!-- Return to Story Build: Live + power — only in Ready to Present (?present=1); hidden for account_bg iframe — app.js -->
     <div id="presentation-exit-bar" class="presentation-exit-bar" hidden aria-label="Return to Story Build">
       <div id="presentation-exit-story-wrap" class="presentation-exit-bar__story-wrap" hidden>
         <span id="presentation-exit-story-label" class="presentation-exit-bar__story"></span>
@@ -113,6 +135,13 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
         </button>
       </div>
+    </div>
+    <!-- Explore map (Home → Open map): back to Story builder — not Live/present; hidden unless touch-map-explore-only -->
+    <div id="map-explore-home-bar" class="map-explore-home-bar" hidden aria-label="Back to Story builder home">
+      <a href="/pages/home.html" class="map-explore-home-bar__link" title="Back to Story builder home">
+        <svg class="map-explore-home-bar__icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5L12 3l9 6.5V20a1 1 0 01-1 1h-5v-7H9v7H4a1 1 0 01-1-1V9.5z"/></svg>
+        <span class="map-explore-home-bar__label">Back to home</span>
+      </a>
     </div>
     
     <!-- Label Colour Picker Panel -->
@@ -538,6 +567,8 @@
                 </td>
                 <!-- Locations column: tools + zoom + scene strip + location slots (modular reference: one markers-side stack) -->
                 <td class="locations-cell">
+                    <div class="touch-modular-drag-panel" id="touch-modular-markers-panel">
+                    <div class="touch-modular-drag-panel__inner">
                     <div class="single-column-grid">
                         <div class="toolbar-modular-shell">
                     <div class="toolbar-modular-center">
@@ -592,6 +623,8 @@
 
                     </div>
 
+                    </div>
+
                         <div id="touch-location-slots-host-classic" class="touch-location-slots-host-classic">
                             <div id="location-slot-buttons" class="location-slot-buttons"></div>
                         </div>
@@ -599,11 +632,18 @@
                             <!-- Dynamic media buttons will be generated here by MediaManager -->
                         </div>
                     </div>
+                    </div>
+                    </div>
                 </td>
                 <!-- Modular: scene quick-slots (same strip as before, own glass card on the right of map tools) -->
                 <td class="toolbar-modular-scenes-cell" id="toolbar-modular-scenes" aria-hidden="true">
+                    <div class="touch-modular-drag-panel" id="touch-modular-scenes-panel">
+                    <div class="touch-modular-drag-panel__inner">
                     <div class="toolbar-modular-scenes-inner" id="toolbar-modular-scenes-inner">
                         <div class="toolbar-panel__label toolbar-panel__label--scenes" id="toolbar-modular-scenes-label">SCENES</div>
+                        <div id="toolbar-active-story-scenes" class="toolbar-active-story-scenes" hidden></div>
+                    </div>
+                    </div>
                     </div>
                 </td>
             </tr>
@@ -756,19 +796,34 @@
           try {
             presentHome = document.body.classList.contains('touch-presentation-from-home');
           } catch (ePh) {}
-          if (slots.parentElement !== scenesInner) scenesInner.appendChild(slots);
-          scenesTd.setAttribute('aria-hidden', presentHome ? 'false' : 'true');
+          var sceneEdit = false;
+          try {
+            sceneEdit = document.documentElement.classList.contains('touch-layout-scene-edit');
+          } catch (eSe) {}
+          /* Story workspace: scene list lives in #toolbar-active-story-scenes only — keep P-slots under the
+           * map column. If we check presentHome first, stale touch-presentation-from-home after refresh
+           * stacks preset buttons in the SCENES card *and* the story scene list → duplicate Scene rows. */
+          if (sceneEdit) {
+            if (slots.parentElement !== classicHost) classicHost.appendChild(slots);
+            scenesTd.setAttribute('aria-hidden', 'false');
+          } else if (presentHome) {
+            if (slots.parentElement !== scenesInner) scenesInner.appendChild(slots);
+            scenesTd.setAttribute('aria-hidden', 'false');
+          } else {
+            if (slots.parentElement !== classicHost) classicHost.appendChild(slots);
+            scenesTd.setAttribute('aria-hidden', 'true');
+          }
         } catch (eSc) {}
       };
 
       window.TOUCH_applyToolbarLayout = function TOUCH_applyToolbarLayout() {
         try {
-          var layout = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.ui && window.TOUCH_CONFIG.ui.toolbarLayout) || 'classic';
+          var layout = 'modular';
           try {
-            var ls = localStorage.getItem('touch_toolbar_layout');
-            if (ls === 'classic' || ls === 'modular') layout = ls;
-          } catch (e2) {}
-          document.documentElement.classList.toggle('touch-toolbar-layout-modular', layout === 'modular');
+            localStorage.setItem('touch_toolbar_layout', 'modular');
+          } catch (eLs2) {}
+          if (window.TOUCH_CONFIG && window.TOUCH_CONFIG.ui) window.TOUCH_CONFIG.ui.toolbarLayout = 'modular';
+          document.documentElement.classList.add('touch-toolbar-layout-modular');
           var tb = document.getElementById('broadcast-toolbar');
           if (tb && layout === 'modular') {
             tb.style.left = '';
@@ -835,7 +890,7 @@
         <!-- Drawing overlay for telestration on media -->
         <canvas id="media-drawing-canvas" class="drawing-overlay"></canvas>
     </div>
-    <!-- Scene panel (sidebar): BASEMAP tab (autosave) | SCENE MAKER tab (fills / markers / presets) -->
+    <!-- Scene panel: APP BASEMAP = application defaults (templates, Mapbox/external when wired) | STORY MANAGER | SCENE MAKER | MEDIA -->
     <div id="scene-panel" class="scene-panel" data-scene-basemap="custom">
       <div class="scene-panel-header">
         <div class="scene-panel-header-titles">
@@ -871,10 +926,10 @@
         </div>
       </div>
       <div class="scene-panel-content">
-        <!-- BASEMAP: global settings only; autosaves (no unsaved prompt on close) -->
+        <!-- APP BASEMAP: application-wide defaults (not per-story); autosaves (no unsaved prompt on close) -->
         <div id="scene-tab-basemap" class="scene-tab-pane" data-pane="basemap">
           <div class="scene-default-basemap-head">
-            <div id="scene-default-basemap-title" class="ch-section-label scene-default-basemap-head__title">DEFAULT BASEMAP</div>
+            <div id="scene-default-basemap-title" class="ch-section-label scene-default-basemap-head__title">APPLICATION BASEMAP</div>
             <div class="scene-basemap-inline-toggles scene-basemap-inline-toggles--head" aria-label="Language">
               <button type="button" id="scene-lang-toggle" class="scene-lang-toggle scene-lang-toggle--basemap" title="التبديل إلى العربية" aria-label="Switch language">
                 <span class="scene-lang-toggle__icon">AR</span>
@@ -883,7 +938,7 @@
               <button type="button" id="scene-map-ar-only-toggle" class="scene-lang-toggle scene-map-ar-only-toggle scene-map-ar-only-toggle--basemap" title="Keep Scene panel UI language, but force map labels to Arabic" aria-label="Map labels language mode" aria-pressed="false">Map labels: Follow UI</button>
             </div>
           </div>
-          <p id="scene-default-basemap-hint" class="scene-tab-hint scene-tab-hint--top">Used for the system and for new scenes. Set once.</p>
+          <p id="scene-default-basemap-hint" class="scene-tab-hint scene-tab-hint--top">Application-wide defaults—not tied to a single story. New scenes inherit this. Mapbox custom styles and other external providers can be connected here when configured; templates also apply from Settings.</p>
           <div id="scene-basemap-templates" class="scene-basemap-templates">
             <div id="scene-basemap-templates-title" class="ch-section-label scene-basemap-templates__title">Basemap templates</div>
             <p id="scene-basemap-templates-hint" class="scene-tab-hint scene-tab-hint--top scene-basemap-templates__hint">Database: you always see your templates; others only see those you mark shared. Save updates your selected template; Save as copy creates your own. No database: this device only.</p>
@@ -950,7 +1005,7 @@
               <span id="scene-greyscale-label">Greyscale</span>
             </label>
             <label class="scene-grayscale-inline ch-check-row ch-news-row">
-              <input type="checkbox" id="scene-lock-story-basemap-cb" checked />
+              <input type="checkbox" id="scene-lock-story-basemap-cb" />
               <span id="scene-lock-story-basemap-label">Lock story basemap</span>
             </label>
           </div>

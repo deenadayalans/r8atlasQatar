@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Redirecting…</title>
+  <meta id="scene-edit-refresh" http-equiv="refresh" content="0;url=/pages/story-workspace.html" />
+  <script>
+    (function () {
+      function workspaceDest() {
+        return '/pages/story-workspace.html' + (window.location.search || '') + (window.location.hash || '');
+      }
+      try {
+        var dest = workspaceDest();
+        var el = document.getElementById('scene-edit-refresh');
+        if (el) el.setAttribute('content', '0;url=' + dest.replace(/&/g, '&amp;'));
+        var a = document.getElementById('scene-edit-fallback-link');
+        if (a) a.setAttribute('href', dest);
+        location.replace(dest);
+      } catch (_) {
+        try {
+          location.href = workspaceDest();
+        } catch (_) {
+          location.href = '/pages/story-workspace.html';
+        }
+      }
+    })();
+  </script>
+</head>
+<body>
+  <p><a id="scene-edit-fallback-link" href="/pages/story-workspace.html">Continue to story workspace</a></p>
+</body>
+</html>

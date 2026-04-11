@@ -499,10 +499,6 @@ class MarkerSystem {
     return this.createPinIcon();
   }
 
-  _encodeToolbarAssetPath(path) {
-    return path.split('/').map((seg) => encodeURIComponent(seg)).join('/');
-  }
-
   /**
    * Leaflet icon from `assets/icon_svgs` (same art as the toolbar).
    * @param {string} markerType e.g. pin, explosion, soldier
@@ -513,8 +509,7 @@ class MarkerSystem {
     if (!file || typeof window === 'undefined' || !window.location) return null;
     let src;
     try {
-      const rel = this._encodeToolbarAssetPath(`assets/icon_svgs/${file}`);
-      src = new URL(rel, window.location.href).href;
+      src = MarkerSystem.absRootAssetUrl(`assets/icon_svgs/${file}`);
     } catch (_) {
       return null;
     }
