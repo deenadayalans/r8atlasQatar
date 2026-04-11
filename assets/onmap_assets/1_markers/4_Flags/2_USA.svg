@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 32" width="60" height="32" aria-hidden="true">
+  <title>USA</title>
+  <rect width="60" height="32" fill="#B22234"/>
+  <path fill="#fff" d="M0 2.46h60V4.92H0zm0 4.92h60v2.46H0zm0 4.92h60v2.46H0zm0 4.92h60v2.46H0zm0 4.92h60v2.46H0zm0 4.92h60v2.46H0z"/>
+  <rect width="24" height="17.23" fill="#3C3B6E"/>
+  <g fill="#fff">
+    <circle cx="3" cy="2.5" r="0.9"/><circle cx="6" cy="2.5" r="0.9"/><circle cx="9" cy="2.5" r="0.9"/><circle cx="12" cy="2.5" r="0.9"/><circle cx="15" cy="2.5" r="0.9"/><circle cx="18" cy="2.5" r="0.9"/><circle cx="21" cy="2.5" r="0.9"/>
+    <circle cx="4.5" cy="4.8" r="0.9"/><circle cx="7.5" cy="4.8" r="0.9"/><circle cx="10.5" cy="4.8" r="0.9"/><circle cx="13.5" cy="4.8" r="0.9"/><circle cx="16.5" cy="4.8" r="0.9"/><circle cx="19.5" cy="4.8" r="0.9"/>
+    <circle cx="3" cy="7.1" r="0.9"/><circle cx="6" cy="7.1" r="0.9"/><circle cx="9" cy="7.1" r="0.9"/><circle cx="12" cy="7.1" r="0.9"/><circle cx="15" cy="7.1" r="0.9"/><circle cx="18" cy="7.1" r="0.9"/><circle cx="21" cy="7.1" r="0.9"/>
+    <circle cx="4.5" cy="9.4" r="0.9"/><circle cx="7.5" cy="9.4" r="0.9"/><circle cx="10.5" cy="9.4" r="0.9"/><circle cx="13.5" cy="9.4" r="0.9"/><circle cx="16.5" cy="9.4" r="0.9"/><circle cx="19.5" cy="9.4" r="0.9"/>
+    <circle cx="3" cy="11.7" r="0.9"/><circle cx="6" cy="11.7" r="0.9"/><circle cx="9" cy="11.7" r="0.9"/><circle cx="12" cy="11.7" r="0.9"/><circle cx="15" cy="11.7" r="0.9"/><circle cx="18" cy="11.7" r="0.9"/><circle cx="21" cy="11.7" r="0.9"/>
+    <circle cx="4.5" cy="14" r="0.9"/><circle cx="7.5" cy="14" r="0.9"/><circle cx="10.5" cy="14" r="0.9"/><circle cx="13.5" cy="14" r="0.9"/><circle cx="16.5" cy="14" r="0.9"/><circle cx="19.5" cy="14" r="0.9"/>
+  </g>
+</svg>

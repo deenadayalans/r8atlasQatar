@@ -219,10 +219,10 @@ class AnimationSystem {
     this._glPathSvgRoot = null;
     this._glPathPolylines = new Set();
     
-    // Animation configurations - aligned with normal markers structure for future sprite sheet support
+    // Path animation art: same `assets/icon_svgs` as toolbar (toolbarIconId / iconSvgRelPath).
     this.ANIMATION_CONFIGS = {
       jet: {
-        file: 'assets/onmap_assets/4_pathanimmarkers/1_jet.webp',
+        toolbarIconId: 'anim-jet',
         grid: { rows: 1, cols: 1 },
         frames: 1,
         duration: 0,
@@ -243,7 +243,7 @@ class AnimationSystem {
         shadow: { enabled: true, distance: 60, opacity: 0.4, blur: 2 }
       },
       missile: {
-        file: 'assets/onmap_assets/4_pathanimmarkers/2_missile.webp',
+        toolbarIconId: 'anim-missile',
         grid: { rows: 1, cols: 1 },
         frames: 1,
         duration: 0,
@@ -267,7 +267,7 @@ class AnimationSystem {
         // Jet makes a single pass (A→B), drops a bomb at B, flies past and fades.
         // Loops by default — each pass repeats after loopDelay ms.
         // Tweak via config.js → pathAnimations.airstrike.*
-        file: 'assets/onmap_assets/4_pathanimmarkers/3_airstrike.webp',
+        toolbarIconId: 'anim-airstrike',
         grid: { rows: 1, cols: 1 },
         frames: 1,
         duration: 0,
@@ -292,9 +292,8 @@ class AnimationSystem {
           return Number.isFinite(n) ? Math.max(350, Math.min(5000, n)) : 800;
         }
       },
-      // Vessels: on-map sprite follows path (WebP). Picker thumbnails = toolbar SVGs (toolbar.css).
       vessel_war: {
-        file: 'assets/onmap_assets/4_pathanimmarkers/4_vessels/1v_war.webp',
+        iconSvgRelPath: 'assets/icon_svgs/Button_margin 7.svg',
         grid: { rows: 1, cols: 1 },
         frames: 1,
         duration: 0,
@@ -310,7 +309,7 @@ class AnimationSystem {
         shadow: { enabled: true, distance: 10, opacity: 0.6, blur: 2 }
       },
       vessel_cargo: {
-        file: 'assets/onmap_assets/4_pathanimmarkers/4_vessels/2v_cargo.webp',
+        iconSvgRelPath: 'assets/icon_svgs/Button_margin 8.svg',
         grid: { rows: 1, cols: 1 },
         frames: 1,
         duration: 0,
@@ -326,7 +325,7 @@ class AnimationSystem {
         shadow: { enabled: true, distance: 10, opacity: 0.6, blur: 2 }
       },
       vessel_oil: {
-        file: 'assets/onmap_assets/4_pathanimmarkers/4_vessels/3v_oil.webp',
+        iconSvgRelPath: 'assets/icon_svgs/Button_margin 9.svg',
         grid: { rows: 1, cols: 1 },
         frames: 1,
         duration: 0,
@@ -342,7 +341,7 @@ class AnimationSystem {
         shadow: { enabled: true, distance: 10, opacity: 0.6, blur: 2 }
       },
       vessel_jetcarrier: {
-        file: 'assets/onmap_assets/4_pathanimmarkers/4_vessels/4v_jetcarrier.webp',
+        iconSvgRelPath: 'assets/icon_svgs/Button_margin 10.svg',
         grid: { rows: 1, cols: 1 },
         frames: 1,
         duration: 0,
@@ -358,7 +357,7 @@ class AnimationSystem {
         shadow: { enabled: true, distance: 10, opacity: 0.6, blur: 2 }
       },
       vessel_navyboat: {
-        file: 'assets/onmap_assets/4_pathanimmarkers/4_vessels/5v_navyboat.webp',
+        iconSvgRelPath: 'assets/icon_svgs/Button_margin 11.svg',
         grid: { rows: 1, cols: 1 },
         frames: 1,
         duration: 0,
@@ -503,7 +502,7 @@ class AnimationSystem {
         });
         window.logger && window.logger.log('🎬 Telestration tool set to null and all tool buttons cleared', 'animation');
       }
-      
+
       const markers = window.app.getMarkerSystem();
       if (markers) {
         // Clear active marker to deactivate marker buttons
@@ -522,6 +521,10 @@ class AnimationSystem {
     this.currentAnimationType = type;
     this.animationPath = [];
     this.updateButtonStates(type);
+
+    if (window.app && typeof window.app.syncModularLeftPanelFromState === 'function') {
+      window.app.syncModularLeftPanelFromState();
+    }
     
     // Add touch event listeners now that we have an active animation type
     this.addTouchEventListeners();
@@ -561,7 +564,7 @@ class AnimationSystem {
     const latlng = e.latlng;
     if (!this.isValidLatLng(latlng)) return;
     
-    if (!this._isDrawing) {
+      if (!this._isDrawing) {
       // Start new path
       this._isDrawing = true;
       this.animationPath = [latlng];
@@ -577,6 +580,9 @@ class AnimationSystem {
       this._registerGlPathPoly(this.currentAnimationLine);
       if (!this._pathsVisible) _applyTubeGlow(this.currentAnimationLine, true);
       window.logger && window.logger.log('🎬 Started drawing animation path (mouse)', 'animation');
+      if (window.app && typeof window.app.syncModularLeftPanelFromState === 'function') {
+        window.app.syncModularLeftPanelFromState();
+      }
     }
   }
 
@@ -630,6 +636,9 @@ class AnimationSystem {
     if (this.animationPath.length < 2) {
       window.logger && window.logger.warn('🎬 Path too short for animation', 'animation');
       this.cleanupCurrentPath();
+      if (window.app && typeof window.app.syncModularLeftPanelFromState === 'function') {
+        window.app.syncModularLeftPanelFromState();
+      }
       return;
     }
     
@@ -694,6 +703,9 @@ class AnimationSystem {
         this._registerGlPathPoly(this.currentAnimationLine);
         if (!this._pathsVisible) _applyTubeGlow(this.currentAnimationLine, true);
         window.logger && window.logger.log('🎬 Started drawing animation path (touch)', 'animation');
+        if (window.app && typeof window.app.syncModularLeftPanelFromState === 'function') {
+          window.app.syncModularLeftPanelFromState();
+        }
       }
     }
   }
@@ -1046,8 +1058,28 @@ class AnimationSystem {
     }
   }
 
+  _resolvePathAnimIconUrl(config) {
+    if (config.toolbarIconId && typeof window.TOUCH_resolveToolbarIconUrl === 'function') {
+      const u = window.TOUCH_resolveToolbarIconUrl(config.toolbarIconId);
+      if (u) return u;
+    }
+    if (config.iconSvgRelPath && typeof window !== 'undefined' && window.location) {
+      try {
+        const enc = config.iconSvgRelPath.split('/').map((s) => encodeURIComponent(s)).join('/');
+        return new URL(enc, window.location.href).href;
+      } catch (_) {}
+    }
+    return null;
+  }
+
   createAnimatedMarker(config) {
     if (!this.animationPath.length) return null;
+
+    const iconUrl = this._resolvePathAnimIconUrl(config);
+    if (!iconUrl) {
+      window.logger && window.logger.error(`🎬 No SVG URL for path animation: ${this.currentAnimationType}`, 'animation');
+      return null;
+    }
     
     // Calculate initial rotation based on first two points to avoid flicker
     // Use the same formula as setupAnimatedMarkerRotation for consistency
@@ -1065,22 +1097,18 @@ class AnimationSystem {
 
     // Determine icon anchor - use config anchor or default to center
     const iconAnchor = config.anchor || [config.displaySize/2, config.displaySize/2];
-    
-    // Calculate sprite sheet dimensions (future: will be used for animated sprites)
-    const spriteSize = config.displaySize * config.grid.cols; // Total sprite sheet width
-    
-    // Future sprite animation support: Generate CSS animation if frames > 1
+
+    // Future: multi-frame sprite sheets (would need spriteSheetUrl + generateSpriteAnimation).
     const animationStyle = config.frames > 1 ? this.generateSpriteAnimation(config) : '';
     
-    // Shadow is OUTSIDE rotatable-group but gets same rotation
-    // This way it matches icon shape BUT is always offset south (downward)
-    const shadowHtml = config.shadow.enabled ? 
+    const shadowCfg = config.shadow;
+    const shadowHtml = shadowCfg && shadowCfg.enabled ? 
       `<div class="marker-shadow-rotator" style="
         position: absolute;
         width: ${config.displaySize}px;
         height: ${config.displaySize}px;
         left: 0px;
-        top: ${config.shadow.distance}px;
+        top: ${shadowCfg.distance}px;
         transform-origin: center center;
         transform: rotate(${initialRotation}deg);
         will-change: transform;
@@ -1091,15 +1119,13 @@ class AnimationSystem {
           position: absolute;
           width: ${config.displaySize}px;
           height: ${config.displaySize}px;
-          background-image: url('${config.file}');
-          background-size: ${spriteSize}px ${spriteSize}px;
-          filter: brightness(0) blur(${config.shadow.blur}px);
-          opacity: ${config.shadow.opacity};
+          filter: brightness(0) blur(${shadowCfg.blur}px);
+          opacity: ${shadowCfg.opacity};
           pointer-events: none;
           left: 0px;
           top: 0px;
           ${animationStyle}
-        "></div>
+        "><img src="${iconUrl}" alt="" draggable="false" style="width:100%;height:100%;object-fit:contain;display:block;" /></div>
       </div>` : '';
 
     // `.touch-gl-tilt-nudge` lets map-core sync HTML markers with Mapbox GL project() on globe/tilt.
@@ -1124,11 +1150,8 @@ class AnimationSystem {
           position: relative;
           width: ${config.displaySize}px;
           height: ${config.displaySize}px;
-          background-image: url('${config.file}');
-          background-size: ${spriteSize}px ${spriteSize}px;
-          background-repeat: no-repeat;
           ${animationStyle}
-        "></div>
+        "><img src="${iconUrl}" alt="" draggable="false" style="width:100%;height:100%;object-fit:contain;display:block;pointer-events:none;" /></div>
       </div>
     </div></div>`;
 
@@ -1433,7 +1456,7 @@ class AnimationSystem {
       rotatableGroup.style.willChange = 'transform';
       
       // Shadow rotates the same way but stays offset to the south
-      if (shadowRotator && config.shadow.enabled) {
+      if (shadowRotator && config.shadow && config.shadow.enabled) {
         shadowRotator.style.transform = `rotate(${adjustedBearing}deg)`;
         shadowRotator.style.transformOrigin = 'center center';
         shadowRotator.style.transition = 'none';
@@ -1472,7 +1495,7 @@ class AnimationSystem {
     rotatableGroup.style.transformOrigin = 'center center';
     
     // Position shadow correctly - always south of aircraft regardless of rotation
-    if (shadowConfig.enabled) {
+    if (shadowConfig && shadowConfig.enabled) {
       const shadow = rotatableGroup.querySelector('.marker-shadow');
       if (shadow) {
         // Fixed south-pointing shadow (world coordinates, not relative to aircraft)
@@ -2191,6 +2214,10 @@ class AnimationSystem {
     this.removeTouchEventListeners();
     
     window.logger && window.logger.log('🎬 Animation system deactivated - All map interactions restored', 'animation');
+
+    if (window.app && typeof window.app.syncModularLeftPanelFromState === 'function') {
+      window.app.syncModularLeftPanelFromState();
+    }
   }
 
   _getMapboxGlIfVector() {
@@ -2596,8 +2623,7 @@ class AnimationSystem {
   }
 
   // ── Missile impact explosion FX ─────────────────────────────────────────────
-  // Plays 2_missile_fx.webp as a CSS sprite-sheet animation at the impact point.
-  // Same technique used by markers.js for explosion/radar/flag sprites.
+  // One-shot scale/opacity pulse using toolbar explosion SVG (no sprite sheets).
   //
   // ── Extends a smoothed path in the same direction (for airstrike jet fly-past)
   // fraction: how much extra to add, relative to current path length (0.30 = 30%)
@@ -2621,24 +2647,29 @@ class AnimationSystem {
     return result;
   }
 
-  // Sprite sheet:  1280×1280px,  10 cols × 10 rows = 100 frames, 128px/frame
   // ── Dropping missile — spawned at jet's position when it reaches the drop point ──
   // A static marker is placed at `latLng` (the jet's exact position at drop time).
   // It is rotated to match the jet's heading, then scaled 1→0 over `durationMs`
   // via rAF — giving the top-down visual of a bomb falling away from altitude.
   // When scale reaches 0 the explosion FX fires.
   _spawnDroppingMissile(latLng, groupId, durationMs, bearing, airstrikeState = null) {
-    const MS_FILE = 'assets/onmap_assets/4_pathanimmarkers/3airstrike_bomb.webp';
+    const missileUrl = typeof window.TOUCH_resolveToolbarIconUrl === 'function'
+      ? window.TOUCH_resolveToolbarIconUrl('anim-missile')
+      : null;
     const MS_SIZE = 52;
     const rotation = bearing + 90; // same +90 adjustment as the jet
+
+    if (!missileUrl) {
+      window.logger && window.logger.warn('💣 No anim-missile URL for airstrike drop', 'animation');
+      return;
+    }
 
     const icon = L.divIcon({
       html: `<div class="touch-gl-tilt-nudge"><div class="_ms-drop" style="
         width:${MS_SIZE}px;height:${MS_SIZE}px;
-        background:url('${MS_FILE}') center/contain no-repeat;
         transform-origin:center;
         transform:rotate(${rotation}deg) scale(2);
-        opacity:1;"></div></div>`,
+        opacity:1;"><img src="${missileUrl}" alt="" draggable="false" style="width:100%;height:100%;object-fit:contain;display:block;" /></div></div>`,
       className:  '',
       iconSize:   [MS_SIZE, MS_SIZE],
       iconAnchor: [MS_SIZE / 2, MS_SIZE / 2]
@@ -2702,10 +2733,17 @@ class AnimationSystem {
   // Spawns a small missile icon above the target that CSS-animates downward,
   // then triggers the full explosion FX on landing.
   _spawnMissileDrop(latLng, groupId, DROP_MS = 700) {
-    const MISSILE_FILE = 'assets/onmap_assets/4_pathanimmarkers/3airstrike_bomb.webp';
+    const missileUrl = typeof window.TOUCH_resolveToolbarIconUrl === 'function'
+      ? window.TOUCH_resolveToolbarIconUrl('anim-missile')
+      : null;
     const SIZE = 40;   // missile icon size (px)
     // DROP_MS: how long the missile "falls" before explosion.
     // When called from airstrike, this is synced to the jet's extension travel time.
+
+    if (!missileUrl) {
+      window.logger && window.logger.warn('💣 No anim-missile URL for missile drop', 'animation');
+      return;
+    }
 
     // The missile appears exactly where the jet released it (drop point).
     // It scales down from full size to near-zero, giving the top-down perspective
@@ -2713,12 +2751,9 @@ class AnimationSystem {
     const iconHtml = `
       <div class="touch-gl-tilt-nudge"><div style="
         width:${SIZE}px; height:${SIZE}px;
-        background-image:url('${MISSILE_FILE}');
-        background-size:${SIZE}px ${SIZE}px;
-        background-repeat:no-repeat;
         transform-origin:center;
         animation: airstrike-fall ${DROP_MS}ms ease-in forwards;
-      "></div></div>`;
+      "><img src="${missileUrl}" alt="" draggable="false" style="width:100%;height:100%;object-fit:contain;display:block;" /></div></div>`;
 
     const icon = L.divIcon({
       html:       iconHtml,
@@ -2743,89 +2778,59 @@ class AnimationSystem {
     }, DROP_MS);
   }
 
-  // Display size:  200px (scaled up for map visibility)
-  // Duration:      1.5 s (one-shot, forwards fill, then self-destructs)
-  // fxVariant: 'missile' → 2_missile_fx.webp, 'airstrike' → 3_airstrike_fx.webp
   _spawnImpactFx(latLng, groupId, fxVariant = 'missile') {
-    const FX_FILE    = fxVariant === 'airstrike'
-      ? 'assets/onmap_assets/4_pathanimmarkers/3_airstrike_fx.webp'
-      : 'assets/onmap_assets/4_pathanimmarkers/2_missile_fx.webp';
-    const COLS       = 14;
-    const ROWS       = 6;
-    const FRAMES     = 84;          // COLS × ROWS
-    const FRAME_SRC  = 128;          // px per frame in the source sheet (1280/10)
-    const DISPLAY    = 200;          // displayed frame size (px) — scaled up on map
-    const DURATION   = 4;          // seconds for full animation
-    
-    // Anchor calibration: center the explosion on the drop lat/lng so the
-    // bomb effect appears exactly where the missile lands (no offset).
+    void fxVariant;
+    const iconUrl = typeof window.TOUCH_resolveToolbarIconUrl === 'function'
+      ? window.TOUCH_resolveToolbarIconUrl('marker-explosion')
+      : null;
+    const DISPLAY = 200;
+    const DURATION_MS = 1100;
+
     const paCfg = (((window.TOUCH_CONFIG || {}).pathAnimations || {}).impactFx || {});
     const anchorXRatio = (typeof paCfg.anchorXRatio === 'number') ? paCfg.anchorXRatio : 0.5;
     const anchorYRatio = (typeof paCfg.anchorYRatio === 'number') ? paCfg.anchorYRatio : 0.5;
-    const ANCHOR_X   = Math.round(DISPLAY * Math.max(0, Math.min(1, anchorXRatio)));
-    const ANCHOR_Y   = Math.round(DISPLAY * Math.max(0, Math.min(1, anchorYRatio)));
+    const ANCHOR_X = Math.round(DISPLAY * Math.max(0, Math.min(1, anchorXRatio)));
+    const ANCHOR_Y = Math.round(DISPLAY * Math.max(0, Math.min(1, anchorYRatio)));
 
-    // Full sprite sheet size at display scale
-    const SHEET_W    = DISPLAY * COLS;   // 2000px
-    const SHEET_H    = DISPLAY * ROWS;   // 2000px
-
-    // ── Build one-shot CSS keyframes ───────────────────────────────
-    const animName = 'ifx_' + Date.now() + '_' + Math.random().toString(36).slice(2);
-    let kf = `@keyframes ${animName} {
-`;
-    for (let f = 0; f < FRAMES; f++) {
-      const pct = ((f / FRAMES) * 100).toFixed(2);
-      const col = f % COLS;
-      const row = Math.floor(f / COLS);
-      kf += `  ${pct}% { background-position: ${-(col * DISPLAY)}px ${-(row * DISPLAY)}px; }
-`;
+    if (!iconUrl) {
+      window.logger && window.logger.warn('💥 No marker-explosion URL for impact FX', 'animation');
+      return;
     }
-    // Hold last frame
-    const lc = (FRAMES - 1) % COLS;
-    const lr = Math.floor((FRAMES - 1) / COLS);
-    kf += `  100% { background-position: ${-(lc * DISPLAY)}px ${-(lr * DISPLAY)}px; }
-`;
-    kf += '}';
 
+    const animName = 'ifx_pulse_' + Date.now() + '_' + Math.random().toString(36).slice(2);
     const styleEl = document.createElement('style');
-    styleEl.textContent = kf;
+    styleEl.textContent = `@keyframes ${animName} {
+  0% { transform: scale(0.35); opacity: 1; }
+  70% { transform: scale(1.5); opacity: 0.85; }
+  100% { transform: scale(2); opacity: 0; }
+}`;
     document.head.appendChild(styleEl);
 
-    // ── Create Leaflet marker with sprite div ──────────────────────
     const icon = L.divIcon({
       className: '',
-      html: `<div class="touch-gl-tilt-nudge"><div style="
-        width:${DISPLAY}px; height:${DISPLAY}px;
-        background-image: url('${FX_FILE}');
-        background-size: ${SHEET_W}px ${SHEET_H}px;
-        background-repeat: no-repeat;
-        background-position: 0px 0px;
-        animation: ${animName} ${DURATION}s step-start 1 forwards;
-        pointer-events: none;
-        transform-origin: center;
-      "></div></div>`,
-      iconSize:   [DISPLAY, DISPLAY],
-      iconAnchor: [ANCHOR_X, ANCHOR_Y]   // Configurable anchor - currently centered at [64, 64]
+      html: `<div class="touch-gl-tilt-nudge" style="width:${DISPLAY}px;height:${DISPLAY}px;display:flex;align-items:center;justify-content:center;pointer-events:none;">
+        <img src="${iconUrl}" alt="" draggable="false" style="width:100%;height:100%;object-fit:contain;animation:${animName} ${DURATION_MS}ms ease-out 1 forwards;transform-origin:center center;" />
+      </div>`,
+      iconSize: [DISPLAY, DISPLAY],
+      iconAnchor: [ANCHOR_X, ANCHOR_Y]
     });
 
     const fxMarker = L.marker(latLng, { icon, interactive: false, zIndexOffset: 2000 });
     fxMarker.addTo(this.map);
 
-    // Track per group for cleanup on undo/clear
     if (!this._impactFxMarkers[groupId]) this._impactFxMarkers[groupId] = [];
     this._impactFxMarkers[groupId].push(fxMarker);
 
-    // Remove marker + style tag after animation finishes
     const removeSelf = () => {
-      try { this.map.removeLayer(fxMarker); } catch(_) {}
-      try { document.head.removeChild(styleEl); } catch(_) {}
+      try { this.map.removeLayer(fxMarker); } catch (_) {}
+      try { document.head.removeChild(styleEl); } catch (_) {}
       if (this._impactFxMarkers[groupId]) {
         this._impactFxMarkers[groupId] =
           this._impactFxMarkers[groupId].filter(m => m !== fxMarker);
       }
     };
 
-    setTimeout(removeSelf, (DURATION * 1000) + 200);
+    setTimeout(removeSelf, DURATION_MS + 200);
   }
 
   cleanupAnimationsForGroup(animationGroupId) {

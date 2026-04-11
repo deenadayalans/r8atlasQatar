@@ -40,16 +40,35 @@ function sendBasemapTemplatesApiDisabled(res) {
 // Private / loopback IP patterns — block on RSS proxy to prevent SSRF
 const PRIVATE_IP_RE = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1$|fc[0-9a-f]{2}:)/i;
 
-// Rate-limit stores for RSS and GDELT (1 request per 5 seconds per IP)
-const _rssLastFetch   = {};
+// Rate-limit stores for RSS and GDELT
 const _gdeltLastFetch = {};
-const RSS_RATE_MS     = 5000;
 const GDELT_RATE_MS   = 5000;
+// RSS: rolling window (the basemap fires many feeds in parallel; a single 5s lock caused mass 429s).
+const _rssWindow      = {};
+const RSS_WINDOW_MS   = 60000;
+const RSS_MAX_PER_WINDOW = 48;
+
+function rssRateAllow(clientKey) {
+  const now = Date.now();
+  const k = String(clientKey || '');
+  if (!_rssWindow[k]) _rssWindow[k] = [];
+  const a = _rssWindow[k];
+  while (a.length && now - a[0] > RSS_WINDOW_MS) a.shift();
+  if (a.length >= RSS_MAX_PER_WINDOW) return false;
+  a.push(now);
+  return true;
+}
 
 // Prune stale rate-limit entries every 2 minutes to prevent memory growth
 setInterval(() => {
   const cutoff = Date.now() - 120000;
-  for (const k in _rssLastFetch)        { if (_rssLastFetch[k]   < cutoff) delete _rssLastFetch[k]; }
+  const rssCut = Date.now() - RSS_WINDOW_MS - 5000;
+  for (const k in _rssWindow) {
+    const a = _rssWindow[k];
+    if (!a || !a.length) { delete _rssWindow[k]; continue; }
+    while (a.length && a[0] < rssCut) a.shift();
+    if (!a.length) delete _rssWindow[k];
+  }
   for (const k in _gdeltLastFetch)      { if (_gdeltLastFetch[k] < cutoff) delete _gdeltLastFetch[k]; }
   for (const k in _flightLastFetch)     { if (_flightLastFetch[k]< cutoff) delete _flightLastFetch[k]; }
 }, 120000);
@@ -181,14 +200,11 @@ function handleRssProxy(req, res) {
     return;
   }
 
-  // Rate limit: 1 request per 5 seconds per IP
-  const now = Date.now();
-  if (_rssLastFetch[clientKey] && now - _rssLastFetch[clientKey] < RSS_RATE_MS) {
+  if (!rssRateAllow(clientKey)) {
     res.statusCode = 429;
-    res.end(JSON.stringify({ error: 'Rate limited — wait 5 s' }));
+    res.end(JSON.stringify({ error: 'Rate limited — try again shortly' }));
     return;
   }
-  _rssLastFetch[clientKey] = now;
 
   console.log('[rss-proxy] fetching:', reqUrl.hostname);
 
@@ -1799,6 +1815,153 @@ function handleStoryBundleDeleteFile(req, res, id) {
   });
 }
 
+/**
+ * POST /api/story-bundles/:id/duplicate — copy bundle + scene files under a new story id.
+ * Toolbar slots are cleared (P1–P12); scene payloads and order are preserved with new scene ids.
+ */
+function handleStoryBundleDuplicateFile(req, res, sourceId) {
+  addSecurityHeaders(res);
+  if (req.method !== 'POST') {
+    res.writeHead(405, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'POST only' }));
+  }
+  if (!sourceId || String(sourceId).includes('..') || String(sourceId).includes('/')) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'Invalid id' }));
+  }
+  const safeSource = safePresetId(sourceId);
+  if (!safeSource) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'Invalid id' }));
+  }
+  const storyPath = path.join(STORY_BUNDLES_DIR, safeSource + '.json');
+  let storyObj;
+  try {
+    storyObj = JSON.parse(fs.readFileSync(storyPath, 'utf8'));
+  } catch (e) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'Not found' }));
+  }
+  if (!isStoryBundleJson(storyObj)) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: 'Invalid story file' }));
+  }
+
+  const safeNew =
+    'st_' +
+    Date.now().toString(36) +
+    '_' +
+    Math.random().toString(36).slice(2, 10);
+  const safeNewId = String(safeNew).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+
+  const baseLabel = 'Copy of ' + String(storyObj.name || 'Story').trim();
+  let dupName = baseLabel;
+  let n = 2;
+  for (;;) {
+    const nv = validatedFileStoryOrSceneName(dupName, 'Story name');
+    if (!nv.ok) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: nv.error }));
+    }
+    if (!fileStoryDisplayNameTaken(safeNewId, nv.name)) {
+      dupName = nv.name;
+      break;
+    }
+    dupName = baseLabel + ' (' + n + ')';
+    n++;
+  }
+
+  const sourceDir = path.join(SCENES_DIR, safeSource);
+  const sceneIdsOrder = Array.isArray(storyObj.sceneIds) ? storyObj.sceneIds.map((x) => String(x)) : [];
+  let diskIds = [];
+  try {
+    if (fs.existsSync(sourceDir)) {
+      diskIds = fs
+        .readdirSync(sourceDir)
+        .filter((f) => f.endsWith('.json'))
+        .map((f) => String(f).replace(/\.json$/i, ''));
+    }
+  } catch (_) {
+    diskIds = [];
+  }
+  const ordered = [];
+  const seen = new Set();
+  sceneIdsOrder.forEach((id) => {
+    if (!seen.has(id)) {
+      ordered.push(id);
+      seen.add(id);
+    }
+  });
+  diskIds.forEach((id) => {
+    if (!seen.has(id)) {
+      ordered.push(id);
+      seen.add(id);
+    }
+  });
+
+  const idMap = {};
+  const newSceneIds = [];
+  const destDir = path.join(SCENES_DIR, safeNewId);
+  try {
+    fs.mkdirSync(destDir, { recursive: true });
+  } catch (e) {
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: e.message || 'Could not create scene directory' }));
+  }
+
+  for (let i = 0; i < ordered.length; i++) {
+    const oldScid = ordered[i];
+    const fp = path.join(SCENES_DIR, safeSource, oldScid + '.json');
+    if (!fs.existsSync(fp)) continue;
+    let row;
+    try {
+      row = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    } catch (_) {
+      continue;
+    }
+    const newScid = newFileSceneId();
+    idMap[oldScid] = newScid;
+    row.id = newScid;
+    row.storyId = safeNewId;
+    row.updatedAt = new Date().toISOString();
+    if (row.createdAt) row.createdAt = new Date().toISOString();
+    try {
+      fs.writeFileSync(path.join(destDir, newScid + '.json'), JSON.stringify(row, null, 2));
+    } catch (e) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: e.message || 'Could not copy scene' }));
+    }
+    newSceneIds.push(newScid);
+  }
+
+  const newBundle = JSON.parse(JSON.stringify(storyObj));
+  newBundle.id = safeNewId;
+  newBundle.name = dupName;
+  newBundle.sceneIds = newSceneIds;
+  let newHome = null;
+  if (storyObj.homeSceneId != null && idMap[String(storyObj.homeSceneId)]) {
+    newHome = idMap[String(storyObj.homeSceneId)];
+  } else if (newSceneIds.length) {
+    newHome = newSceneIds[0];
+  }
+  newBundle.homeSceneId = newHome;
+  newBundle.slots = Array.from({ length: 12 }, () => null);
+  delete newBundle.homeScenePayload;
+  newBundle.updatedAt = new Date().toISOString();
+
+  const outPath = path.join(STORY_BUNDLES_DIR, safeNewId + '.json');
+  try {
+    fs.mkdirSync(STORY_BUNDLES_DIR, { recursive: true });
+    fs.writeFileSync(outPath, JSON.stringify(newBundle, null, 2));
+  } catch (e) {
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: e.message || 'Could not save story' }));
+  }
+
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: true, id: safeNewId, name: dupName }));
+}
+
 function handleStoryBundleScenesListFile(req, res, storyId) {
   addSecurityHeaders(res);
   const sid = safePresetId(storyId);
@@ -2249,6 +2412,38 @@ function handleStoryFile(req, res, id) {
   });
 }
 
+/** Serve a project root HTML file (optional signup boot injection for auth pages). */
+function sendProjectHtml(req, res, fileName, options = {}) {
+  const noStore = options.noStore !== false;
+  const injectSignupBoot = !!options.injectSignupBoot;
+  const fp = path.join(process.cwd(), fileName);
+  fs.readFile(fp, (err, data) => {
+    if (err) {
+      addSecurityHeaders(res);
+      res.statusCode = 404;
+      return res.end('Not Found');
+    }
+    addSecurityHeaders(res);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (noStore) {
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+    if (req.method === 'HEAD') return res.end();
+    if (injectSignupBoot) {
+      let html = data.toString('utf8');
+      const signupOff = !!(touchDb && typeof touchDb.isTouchSignupDisabled === 'function' && touchDb.isTouchSignupDisabled());
+      const boot = signupOff
+        ? '<script>window.__TOUCH_SIGNUP_DISABLED_BOOT=true;</script>'
+        : '';
+      html = html.replace('<!-- touch-boot-signup-placeholder -->', boot);
+      return res.end(Buffer.from(html, 'utf8'));
+    }
+    res.end(data);
+  });
+}
+
 const server = http.createServer((req, res) => {
   const parsedUrl = url.parse(req.url);
 
@@ -2259,6 +2454,48 @@ const server = http.createServer((req, res) => {
       return parsedUrl.pathname || '/';
     }
   })();
+
+  // ATLAS shell: canonical HTML under /pages/*.html (works with Live Server). Short aliases redirect here.
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const p = decodedPathname || '/';
+    const qOnly = parsedUrl.search || '';
+    if (p === '/' || p === '') {
+      addSecurityHeaders(res);
+      res.writeHead(302, { Location: '/pages/home.html' + qOnly });
+      return res.end();
+    }
+    if (p === '/home' || p === '/home/' || p === '/home.html') {
+      addSecurityHeaders(res);
+      res.writeHead(302, { Location: '/pages/home.html' + qOnly });
+      return res.end();
+    }
+    if (p === '/login' || p === '/login/' || p === '/login.html') {
+      addSecurityHeaders(res);
+      res.writeHead(302, { Location: '/pages/login.html' + qOnly });
+      return res.end();
+    }
+    if (p === '/settings' || p === '/settings/' || p === '/settings.html') {
+      addSecurityHeaders(res);
+      res.writeHead(302, { Location: '/pages/settings.html' + qOnly });
+      return res.end();
+    }
+    // Map shell: `/basemap/`, `/basemap`, `/basemap.html` → `pages/basemap.html` (avoid static handler hitting `basemap/` as a directory → Not Found).
+    const basemapNorm = (decodedPathname || '').replace(/\/+$/, '');
+    if (basemapNorm === '/basemap' || basemapNorm === '/basemap.html') {
+      return sendProjectHtml(req, res, path.join('pages', 'basemap.html'), { noStore: false, injectSignupBoot: false });
+    }
+    if (p === '/layer' || p === '/layer/' || p === '/layer.html') {
+      addSecurityHeaders(res);
+      res.writeHead(302, { Location: '/pages/layer.html' + qOnly });
+      return res.end();
+    }
+    if (p === '/index.html') {
+      addSecurityHeaders(res);
+      const q = parsedUrl.search || '';
+      res.writeHead(302, { Location: '/basemap.html' + q });
+      return res.end();
+    }
+  }
 
   // ── API: tile cache status ───────────────────────────────────────────────
   if (decodedPathname === '/api/tiles/status') {
@@ -2438,6 +2675,10 @@ const server = http.createServer((req, res) => {
     if (req.method === 'PATCH' || req.method === 'PUT') return handleStoryBundleScenePatchFile(req, res, sid, scid);
     if (req.method === 'DELETE') return handleStoryBundleSceneDeleteFile(req, res, sid, scid);
   }
+  const storyBundleDuplicateMatch = parsedUrl.pathname.match(/^\/api\/story-bundles\/([^/]+)\/duplicate$/);
+  if (storyBundleDuplicateMatch && req.method === 'POST') {
+    return handleStoryBundleDuplicateFile(req, res, storyBundleDuplicateMatch[1]);
+  }
   const storyBundleMatch = parsedUrl.pathname.match(/^\/api\/story-bundles\/([^/]+)$/);
   if (storyBundleMatch && req.method === 'GET') {
     return handleStoryBundleReadFile(req, res, storyBundleMatch[1]);
@@ -2499,34 +2740,70 @@ const server = http.createServer((req, res) => {
     return handleTileStatus(req, res);
   }
 
-  let pathname = '.' + parsedUrl.pathname;
-  if (pathname === './') pathname = './index.html';
+  // Use decoded pathname so %20 → space and SVG/icon fetches match real filenames (see assets/icon_svgs).
+  const staticBase = process.cwd();
+  let rel = (decodedPathname || '/').replace(/^\/+/, '');
+  if (!rel) rel = path.posix.join('pages', 'basemap.html');
+  const segments = rel.split('/').filter(Boolean);
+  if (segments.some((seg) => seg === '..')) {
+    addSecurityHeaders(res);
+    res.statusCode = 403;
+    res.end('Forbidden');
+    return;
+  }
+  const fsPath = path.join(staticBase, ...segments);
+  if (!fsPath.startsWith(staticBase + path.sep) && fsPath !== path.join(staticBase, 'pages', 'basemap.html')) {
+    addSecurityHeaders(res);
+    res.statusCode = 403;
+    res.end('Forbidden');
+    return;
+  }
 
-  fs.readFile(pathname, (err, data) => {
-    if (err) {
-      addSecurityHeaders(res);
-      res.statusCode = 404;
-      res.end('Not Found');
-      return;
-    }
-    const ext      = path.extname(pathname);
+  function sendStaticFile(filePath, dataBuf) {
+    const ext = path.extname(filePath);
     const mimeType = mimeTypes[ext] || 'text/plain';
     addSecurityHeaders(res);
     res.setHeader('Content-Type', mimeType);
-    if (pathname === './account.html') {
-      // Auth page changes frequently; avoid stale cached UI during rollout.
+    const baseName = path.basename(filePath);
+    if (baseName === 'login.html' || baseName === 'settings.html' || baseName === 'home.html' || baseName === 'layer.html') {
       res.setHeader('Cache-Control', 'no-store, max-age=0');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
-      let html = data.toString('utf8');
-      const signupOff = !!(touchDb && typeof touchDb.isTouchSignupDisabled === 'function' && touchDb.isTouchSignupDisabled());
-      const boot = signupOff
-        ? '<script>window.__TOUCH_SIGNUP_DISABLED_BOOT=true;</script>'
-        : '';
-      html = html.replace('<!-- touch-boot-signup-placeholder -->', boot);
+      let html = dataBuf.toString('utf8');
+      if (baseName === 'login.html' || baseName === 'settings.html') {
+        const signupOff = !!(touchDb && typeof touchDb.isTouchSignupDisabled === 'function' && touchDb.isTouchSignupDisabled());
+        const boot = signupOff
+          ? '<script>window.__TOUCH_SIGNUP_DISABLED_BOOT=true;</script>'
+          : '';
+        html = html.replace('<!-- touch-boot-signup-placeholder -->', boot);
+      }
       return res.end(Buffer.from(html, 'utf8'));
     }
-    res.end(data);
+    res.end(dataBuf);
+  }
+
+  fs.readFile(fsPath, (err, data) => {
+    if (err) {
+      fs.stat(fsPath, (stErr, st) => {
+        if (!stErr && st.isDirectory()) {
+          const indexPath = path.join(fsPath, 'index.html');
+          return fs.readFile(indexPath, (err2, data2) => {
+            if (err2) {
+              addSecurityHeaders(res);
+              res.statusCode = 404;
+              res.end('Not Found');
+              return;
+            }
+            sendStaticFile(indexPath, data2);
+          });
+        }
+        addSecurityHeaders(res);
+        res.statusCode = 404;
+        res.end('Not Found');
+      });
+      return;
+    }
+    sendStaticFile(fsPath, data);
   });
 });
 
@@ -2544,9 +2821,12 @@ async function startServer() {
   }
 
   server.listen(port, () => {
-  console.log('Server running at http://localhost:' + port + '/');
+  console.log('Server running at http://localhost:' + port + '/  (→ /pages/home.html)');
+  console.log(
+    'App pages:      /pages/home.html  /pages/login.html  /pages/basemap.html  /pages/layer.html  /pages/settings.html  (+ /home → same)'
+  );
   if (touchDb && touchDb.isEnabled()) {
-    console.log('Presets + auth:  PostgreSQL (DATABASE_URL). Sign in: /account.html');
+    console.log('Presets + auth:  PostgreSQL (DATABASE_URL). Sign in: /login/  ·  Settings: /settings/');
     console.log('Story bundles:   assets/stories/*.json (file API only; DB mode uses broadcasts + scenes)');
   } else {
     console.log('Stories/Scenes:  assets/stories + assets/scenes (+ assets/common/_home,_slots)');

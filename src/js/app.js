@@ -234,6 +234,20 @@ class BroadcastTelestrationApp {
   async initialize() {
     document.body.classList.add('touch-app-hydrating');
     try {
+      try {
+        const qs = new URLSearchParams(window.location.search || '');
+        if (qs.get('present') === '1') {
+          sessionStorage.setItem('touch_present_from_home', '1');
+        }
+        if (sessionStorage.getItem('touch_present_from_home') === '1') {
+          document.body.classList.add('touch-presentation-from-home');
+        }
+      } catch (_) {}
+      try {
+        if (typeof window.TOUCH_syncModularScenesSlotDom === 'function') {
+          window.TOUCH_syncModularScenesSlotDom();
+        }
+      } catch (_) {}
       // Initialize modules in smaller chunks using requestAnimationFrame to prevent blocking
       await this.initializeModulesAsync();
       // setupGlobalEvents() also calls setupDraggableToolbar() and initializeCacheWidget() —
@@ -247,10 +261,20 @@ class BroadcastTelestrationApp {
       this._resetToBaseMap();
       // Optional: load Home preset so refresh does not leave the map at last session's camera only.
       await this._goToHomePresetOnStartup();
+      // News RSS dots can attach before basemap/GC settles; re-draw after startup preset + reset.
+      try {
+        const lp = window.layersPanel;
+        if (lp && typeof lp.reapplyCheckedNewsLayers === 'function') {
+          lp.reapplyCheckedNewsLayers();
+          setTimeout(() => { try { lp.reapplyCheckedNewsLayers(); } catch (_) {} }, 350);
+          setTimeout(() => { try { lp.reapplyCheckedNewsLayers(); } catch (_) {} }, 1100);
+        }
+      } catch (_) {}
       // Re-apply persisted basemap visual settings once map style settles.
       // If Home preset was just applied, keep its label visibility/filters to avoid startup blink.
       this._schedulePersistedBasemapStyleReapply();
       this._initOnAirMinimap();
+      this._initPresentationExitBar();
     } finally {
       // Reveal startup-sensitive controls only after auth/storage hydration settles.
       document.body.classList.remove('touch-app-hydrating');
@@ -353,6 +377,129 @@ class BroadcastTelestrationApp {
     }
   }
 
+  /**
+   * Home / deep links: ?storyId=… or ?activeStory=… selects the active story on load
+   * (overrides touch_active_story_id from localStorage). Validated via GET /api/story-bundles/:id.
+   */
+  async _applyActiveStoryFromUrlQuery() {
+    try {
+      const qs = new URLSearchParams(window.location.search || '');
+      if (qs.get('present') === '1') {
+        try {
+          sessionStorage.setItem('touch_present_from_home', '1');
+        } catch (_) {}
+      }
+      const raw = String(qs.get('storyId') || qs.get('activeStory') || '').trim();
+      if (!raw) {
+        try {
+          const u = new URL(window.location.href);
+          if (u.searchParams.has('present')) {
+            u.searchParams.delete('present');
+            window.history.replaceState({}, '', u.pathname + (u.search || '') + (u.hash || ''));
+          }
+        } catch (_) {}
+        return;
+      }
+      const r = await fetch('/api/story-bundles/' + encodeURIComponent(raw), {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (!r.ok) return;
+      const useDb = !!window.__touchStoriesUseDatabase;
+      if (useDb && window.touchBroadcastApi && typeof window.touchBroadcastApi.setActiveBroadcast === 'function') {
+        try {
+          await window.touchBroadcastApi.setActiveBroadcast(raw);
+        } catch (_) {}
+        window.__touchActiveBroadcastId = raw;
+        window.__touchActiveStoryId = raw;
+      } else {
+        window.__touchActiveBroadcastId = null;
+        window.__touchActiveStoryId = raw;
+      }
+      try {
+        localStorage.setItem('touch_active_story_id', raw);
+      } catch (_) {}
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.delete('storyId');
+        u.searchParams.delete('activeStory');
+        u.searchParams.delete('present');
+        const next = u.pathname + (u.search || '') + (u.hash || '');
+        window.history.replaceState({}, '', next);
+      } catch (_) {}
+      try {
+        if (typeof this._refreshPresentationExitStoryLabel === 'function') {
+          this._refreshPresentationExitStoryLabel();
+        }
+      } catch (_) {}
+    } catch (_) {}
+  }
+
+  /**
+   * Basemap: always show Live + power (return to Story Build home).
+   * Ready to Present (?present=1) also sets touch-presentation-from-home for modular SCENES + locator layout.
+   */
+  _initPresentationExitBar() {
+    try {
+      const bar = document.getElementById('presentation-exit-bar');
+      const btn = document.getElementById('presentation-exit-btn');
+      if (!bar || !btn) return;
+      bar.hidden = false;
+      if (!bar.dataset.touchPresentationExitWired) {
+        bar.dataset.touchPresentationExitWired = '1';
+        btn.addEventListener('click', () => {
+          try {
+            sessionStorage.removeItem('touch_present_from_home');
+          } catch (_) {}
+          window.location.href = '/pages/home.html';
+        });
+      }
+      this._refreshPresentationExitStoryLabel();
+      setTimeout(() => { try { this._refreshPresentationExitStoryLabel(); } catch (_) {} }, 600);
+      setTimeout(() => { try { this._refreshPresentationExitStoryLabel(); } catch (_) {} }, 2200);
+    } catch (_) {}
+  }
+
+  /** Show active story name above exit bar when id is known (GET /api/story-bundles/:id). */
+  async _refreshPresentationExitStoryLabel() {
+    try {
+      const wrap = document.getElementById('presentation-exit-story-wrap');
+      const el = document.getElementById('presentation-exit-story-label');
+      if (!wrap || !el) return;
+      const sid = String(
+        window.__touchActiveBroadcastId || window.__touchActiveStoryId || ''
+      ).trim();
+      if (!sid) {
+        wrap.hidden = true;
+        el.textContent = '';
+        return;
+      }
+      const r = await fetch('/api/story-bundles/' + encodeURIComponent(sid), {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        wrap.hidden = true;
+        el.textContent = '';
+        return;
+      }
+      const name = String(j.name || j.title || j.label || '').trim();
+      el.textContent = name || sid;
+      wrap.hidden = false;
+    } catch (_) {
+      try {
+        const wrap = document.getElementById('presentation-exit-story-wrap');
+        const el = document.getElementById('presentation-exit-story-label');
+        const sid = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
+        if (wrap && el && sid) {
+          el.textContent = sid;
+          wrap.hidden = false;
+        }
+      } catch (__) {}
+    }
+  }
+
   _installPersistActiveStoryOnLeave() {
     if (this._touchPersistActiveStoryOnLeaveInstalled) return;
     this._touchPersistActiveStoryOnLeaveInstalled = true;
@@ -400,6 +547,7 @@ class BroadcastTelestrationApp {
         const canWrite = !!j.authenticated;
         sm.setCanWritePresets(canWrite);
         await this._hydratePersistedActiveStory({ storiesUseDatabase: true, canWrite });
+        await this._applyActiveStoryFromUrlQuery();
         try {
           if (typeof sm.loadSlots === 'function') await sm.loadSlots();
           if (typeof sm.loadHomeDefault === 'function') await sm.loadHomeDefault();
@@ -445,6 +593,7 @@ class BroadcastTelestrationApp {
         window.__touchAuthenticated = false;
         try { delete window.__touchUserMaxScenesPerStory; } catch (_) {}
         await this._hydratePersistedActiveStory({ storiesUseDatabase: false, canWrite: true });
+        await this._applyActiveStoryFromUrlQuery();
         try {
           if (window.TOUCH_CONFIG && window.TOUCH_CONFIG.stories) window.TOUCH_CONFIG.stories.postgresMode = false;
         } catch (_) {}
@@ -494,6 +643,9 @@ class BroadcastTelestrationApp {
         sceneUserChip.hidden = true;
         sceneUserChip.textContent = '';
       }
+      try {
+        await this._applyActiveStoryFromUrlQuery();
+      } catch (_) {}
       try {
         if (typeof this._reloadBasemapTemplatesFromServerOrLocal === 'function') {
           await this._reloadBasemapTemplatesFromServerOrLocal();
@@ -575,6 +727,10 @@ class BroadcastTelestrationApp {
         window.countryHighlight._populateStories();
       }
       this._refreshSlotIndicators();
+    } else {
+      try {
+        await this._applyActiveStoryFromUrlQuery();
+      } catch (_) {}
     }
     
     await this.nextFrame();
@@ -1250,16 +1406,22 @@ class BroadcastTelestrationApp {
    */
   _updateOnAirToolbarRestrictions() {
     const vesselBtn = document.getElementById('anim-vessel');
-    if (!vesselBtn) return;
     const panel = document.getElementById('scene-panel');
     const sceneLock = !!(panel && panel.classList.contains('scene-panel--open') && panel.classList.contains('scene-panel--edit-mode'));
     const offAir = this._broadcastMode === 'offline';
-    const vesselPicker = document.getElementById('vessel-picker');
-
+    if (!vesselBtn) {
+      if (offAir && this.animationSystem) {
+        const t = this.animationSystem.currentAnimationType;
+        if (t && String(t).startsWith('vessel_')) {
+          this.animationSystem.setAnimationType(null);
+          this.animationSystem.deactivate();
+        }
+      }
+      return;
+    }
     if (offAir) {
       vesselBtn.disabled = true;
       vesselBtn.setAttribute('aria-disabled', 'true');
-      if (vesselPicker) vesselPicker.style.display = 'none';
       if (this.animationSystem) {
         const t = this.animationSystem.currentAnimationType;
         if (t && String(t).startsWith('vessel_')) {
@@ -1341,16 +1503,15 @@ class BroadcastTelestrationApp {
       && smLock.showLiveToolbarMarkersEffective());
     const ids = [
       // Mutating tools
-      'tool-draw', 'tool-arrow', 'tool-region', 'tool-ruler', 'tool-polyregion', 'tool-patharrow'
+      'tool-draw', 'tool-arrow', 'tool-region', 'tool-ruler', 'tool-polyregion', 'tool-patharrow',
+      'tool-circle_solid', 'tool-circle_hollow', 'tool-square', 'tool-square_hollow'
     ];
-    // Pin/radar/explosion/flag: locked during Scene edit unless basemap “toolbar markers in scenes” is on.
+    const mapSvgIds = Array.isArray(window.TOUCH_MAP_SVG_TOOLBAR_IDS) ? window.TOUCH_MAP_SVG_TOOLBAR_IDS : [];
+    // Map icon slots: locked during Scene edit unless basemap “toolbar markers in scenes” is on.
     if (!toolbarInScenes) {
-      ids.push('marker-pin', 'marker-radar', 'marker-explosion', 'marker-flag');
+      ids.push(...mapSvgIds);
     }
     ids.push(
-      'marker-soldier',
-      // Path animations
-      'anim-jet', 'anim-missile', 'anim-airstrike', 'anim-vessel',
       // External mutating panel entry points (map-style-btn excluded so user can always switch Dark/Light/Basemap/Sat)
       'poi-btn', 'label-colors-btn'
     );
@@ -1383,7 +1544,8 @@ class BroadcastTelestrationApp {
     const toolbarInScenesUnlock = !!(smUnlock && typeof smUnlock.showLiveToolbarMarkersEffective === 'function'
       && smUnlock.showLiveToolbarMarkersEffective());
     if (toolbarInScenesUnlock) {
-      ['marker-pin', 'marker-radar', 'marker-explosion', 'marker-flag'].forEach((id) => {
+      const mapSvgIds = Array.isArray(window.TOUCH_MAP_SVG_TOOLBAR_IDS) ? window.TOUCH_MAP_SVG_TOOLBAR_IDS : [];
+      mapSvgIds.forEach((id) => {
         const b = document.getElementById(id);
         if (!b || b.dataset.lockPrevDisabled === undefined) return;
         const prev = b.dataset.lockPrevDisabled === '1';
@@ -1488,6 +1650,509 @@ class BroadcastTelestrationApp {
     }
   }
 
+  /** Modular toolbar: palette swatches delegate to color-btn or telestration color. */
+  setupModularToolbarSwatches() {
+    const root = document.getElementById('broadcast-toolbar');
+    if (!root || root._touchModularSwatchesBound) return;
+    root._touchModularSwatchesBound = true;
+    root.addEventListener('click', (e) => {
+      const sw = e.target && e.target.closest && e.target.closest('.toolbar-modular-swatch');
+      if (!sw || !root.contains(sw)) return;
+      const trig = sw.getAttribute('data-touch-trigger');
+      if (trig) {
+        const t = document.getElementById(trig);
+        if (t && typeof t.click === 'function') t.click();
+        return;
+      }
+      const hex = sw.getAttribute('data-touch-swatch');
+      if (!hex || hex.indexOf('#') !== 0) return;
+      const app = window.app;
+      if (!app || typeof app.selectColor !== 'function') return;
+      const match = document.querySelector('.color-btn[data-color="' + hex + '"]');
+      if (match) {
+        app.selectColor(hex, match);
+        return;
+      }
+      app.currentTelestrationColor = hex;
+      if (app.telestrationTools && typeof app.telestrationTools.setCurrentColor === 'function') {
+        app.telestrationTools.setCurrentColor(hex);
+      }
+      document.querySelectorAll('.color-btn').forEach((btn) => {
+        btn.classList.remove('selected');
+      });
+      app.syncModularPaletteSelection();
+    });
+  }
+
+  /** @deprecated Use syncModularLeftPanelFromState — kept for older call sites. */
+  syncModularContextPanel(_mode) {
+    this.syncModularLeftPanelFromState();
+  }
+
+  _readModularToolbarTab() {
+    /* In-memory only: every full reload starts on Live Data so the telestration column stays closed until the user taps Drawing (الرسم). */
+    return 'livedata';
+  }
+
+  _setModularToolbarTab(tab) {
+    this._modularToolbarTab = tab === 'livedata' ? 'livedata' : 'drawing';
+    const drawingBtn = document.querySelector('.toolbar-modular-tabs [data-toolbar-modular-tab="drawing"]');
+    if (drawingBtn) {
+      const on = this._modularToolbarTab === 'drawing';
+      drawingBtn.classList.toggle('toolbar-modular-tab--active', on);
+      drawingBtn.classList.toggle('toolbar-modular-tab--muted', !on);
+      drawingBtn.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  }
+
+  /** Path animation types that use the vessel variation strip (dock in modular column). */
+  _isVesselAnimationType(at) {
+    if (at == null) return false;
+    const s = String(at);
+    return s === 'vessel' || s.startsWith('vessel_');
+  }
+
+  /** Which marker-variation strip to show in the modular left column. Only on Live Data tab; Drawing tab always uses colours + telestration. */
+  _modularMarkerVariationsMode() {
+    if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return null;
+    if (this._modularToolbarTab === 'drawing') return null;
+    const at = this.animationSystem && this.animationSystem.currentAnimationType;
+    if (at && this._isVesselAnimationType(at)) return null;
+    if (at) return null;
+    const t = this.telestrationTools && this.telestrationTools.currentTool;
+    const flagSlot = (typeof window !== 'undefined' && window.TOUCH_FLAG_MAP_SVG_SLOT) || 'map-svg-20';
+    const isFlagMapTool =
+      (typeof window.TOUCH_isFlagPickerMapSvgTool === 'function' && window.TOUCH_isFlagPickerMapSvgTool(t)) ||
+      t === flagSlot;
+    if (t === 'flag' || t === 'marker-flag' || isFlagMapTool) return 'flag';
+    if (t === 'radar' || t === 'marker-radar') return 'radar';
+    return null;
+  }
+
+  /** Open modular context column: Drawing tab always opens left (palette + telestration); Live Data opens for flag/radar variations only. */
+  _modularLeftPanelShouldOpen() {
+    if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return false;
+    const animSys = this.animationSystem;
+    if (animSys && animSys._isDrawing) return false;
+    const at = animSys && animSys.currentAnimationType;
+    const atStr = at != null ? String(at) : '';
+    if (atStr === 'jet' || atStr === 'missile' || atStr === 'airstrike') return false;
+    const varMode = this._modularMarkerVariationsMode();
+    if (varMode) return true;
+    if (this._modularToolbarTab === 'drawing') return true;
+    return false;
+  }
+
+  /** Move flag/radar/vessel pickers into the modular column or back to body for classic positioning. */
+  _applyModularMarkerPickersDocking(varMode, open) {
+    const modular = document.documentElement.classList.contains('touch-toolbar-layout-modular');
+    const host = document.getElementById('touch-marker-pickers-host-modular');
+    const flagEl = document.getElementById('flag-picker');
+    const radarEl = document.getElementById('radar-picker');
+    const all = [flagEl, radarEl].filter(Boolean);
+
+    const undockAll = () => {
+      all.forEach((el) => {
+        el.classList.remove('toolbar-modular-picker--docked');
+        if (el.parentElement !== document.body) document.body.appendChild(el);
+      });
+    };
+
+    if (!modular || !host) {
+      undockAll();
+      all.forEach((el) => el.style.removeProperty('display'));
+      return;
+    }
+
+    undockAll();
+
+    if (!open || !varMode) {
+      if (modular) {
+        all.forEach((el) => {
+          el.style.display = 'none';
+        });
+      }
+      return;
+    }
+
+    const map = { flag: flagEl, radar: radarEl };
+    const active = map[varMode];
+    if (!active) return;
+
+    host.appendChild(active);
+    active.classList.add('toolbar-modular-picker--docked');
+    active.style.display = 'flex';
+    all.forEach((el) => {
+      if (el !== active) el.style.display = 'none';
+    });
+  }
+
+  /**
+   * Shared path for main toolbar telestration buttons and modular left “mirror” buttons.
+   */
+  _applyTelestrationToolActivation(toolOrButtonId) {
+    window.logger && window.logger.log(`Activated telestration tool: ${toolOrButtonId}`, 'telestration');
+    this.handleFlagPickerVisibility('telestration');
+    this.handleRadarPickerVisibility('telestration');
+    this.handleVesselPickerVisibility('telestration');
+    const isNav = toolOrButtonId === 'navigate' || toolOrButtonId === 'tool-navigate';
+    if (this.animationSystem && !isNav) {
+      this.animationSystem.deactivate();
+    }
+    if (document.documentElement.classList.contains('touch-toolbar-layout-modular') && !isNav) {
+      this._setModularToolbarTab('drawing');
+    }
+    this.telestrationTools.setTool(toolOrButtonId);
+  }
+
+  _setupTelestrationMirrorButtons() {
+    document.querySelectorAll('.touch-tele-mirror[data-mirror-target]').forEach((mirror) => {
+      if (mirror._touchMirrorBound) return;
+      mirror._touchMirrorBound = true;
+      mirror.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const targetId = mirror.getAttribute('data-mirror-target');
+        if (!targetId) return;
+        const cfg = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.telestration && window.TOUCH_CONFIG.telestration.mirrorTargetToEngine) || {};
+        const mapped = Object.prototype.hasOwnProperty.call(cfg, targetId) ? cfg[targetId] : null;
+        if (mapped != null && mapped !== '') {
+          this._applyTelestrationToolActivation(mapped);
+          return;
+        }
+        const real = document.getElementById(targetId);
+        if (real) real.click();
+      });
+    });
+  }
+
+  /**
+   * Keep modular left mirror buttons’ .active in sync with telestration.setTool (mirrors are not .tool-btn).
+   */
+  syncTelestrationMirrorActiveState(tool, skipMirror) {
+    document.querySelectorAll('.touch-tele-mirror').forEach((m) => m.classList.remove('active'));
+    if (skipMirror) return;
+    const tt = this.telestrationTools;
+    const tid =
+      tt && typeof tt.getToolbarButtonIdForTool === 'function' ? tt.getToolbarButtonIdForTool(tool) : null;
+    if (!tid || !tid.startsWith('tool-')) return;
+    const mirrorable = new Set([
+      'tool-circle_solid',
+      'tool-circle_hollow',
+      'tool-region',
+      'tool-square',
+      'tool-square_hollow',
+      'tool-draw',
+      'tool-arrow',
+      'tool-ruler',
+      'tool-polyregion',
+      'tool-patharrow',
+      'tool-navigate'
+    ]);
+    if (!mirrorable.has(tid)) return;
+    document.querySelectorAll(`.touch-tele-mirror[data-mirror-target="${tid}"]`).forEach((m) => m.classList.add('active'));
+  }
+
+  _relocateTelestrationForModularToolbar() {
+    const section = document.getElementById('telestration-section');
+    const left = document.getElementById('touch-telestration-host-modular-left');
+    const middle = document.getElementById('touch-telestration-host-middle');
+    const drawingDock = document.getElementById('touch-toolbar-drawing-tools');
+    const mapIcons = document.getElementById('touch-toolbar-map-icons');
+    if (!section || !left || !middle || !drawingDock) return;
+
+    const tab = this._modularToolbarTab || 'livedata';
+    const animSys = this.animationSystem;
+    const animDrawing = !!(animSys && animSys._isDrawing);
+    const atStr = animSys && animSys.currentAnimationType != null ? String(animSys.currentAnimationType) : '';
+    const hideDrawingDock =
+      tab !== 'drawing' ||
+      animDrawing ||
+      atStr === 'jet' ||
+      atStr === 'missile' ||
+      atStr === 'airstrike' ||
+      !!this._modularMarkerVariationsMode();
+
+    const modular = document.documentElement.classList.contains('touch-toolbar-layout-modular');
+
+    if (!modular) {
+      middle.appendChild(section);
+      if (mapIcons && mapIcons.parentElement !== section) section.insertBefore(mapIcons, section.firstChild);
+      if (drawingDock.parentElement !== section) section.appendChild(drawingDock);
+      drawingDock.style.display = '';
+      section.style.display = '';
+      middle.classList.toggle('touch-telestration-host-middle--vacant', middle.children.length === 0);
+      return;
+    }
+
+    middle.appendChild(section);
+    if (mapIcons && mapIcons.parentElement !== section) section.insertBefore(mapIcons, section.firstChild);
+
+    if (drawingDock.parentElement !== left) {
+      left.appendChild(drawingDock);
+    }
+    section.style.display = '';
+    drawingDock.style.display = hideDrawingDock ? 'none' : '';
+  }
+
+  /** Modular: left column = colours + telestration, or flag/radar/vessel variations, or closed. */
+  syncModularLeftPanelFromState() {
+    const cell = document.getElementById('toolbar-modular-context');
+    if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) {
+      this._applyModularMarkerPickersDocking(null, false);
+      this._relocateTelestrationForModularToolbar();
+      return;
+    }
+    if (!cell) return;
+
+    const varMode = this._modularMarkerVariationsMode();
+    const open = this._modularLeftPanelShouldOpen();
+
+    cell.classList.toggle('toolbar-modular-context-cell--open', open);
+    cell.setAttribute('aria-hidden', open ? 'false' : 'true');
+
+    this._relocateTelestrationForModularToolbar();
+
+    const inner = cell.querySelector('.toolbar-modular-context-inner');
+    if (inner) inner.classList.toggle('toolbar-modular-context-inner--variations-only', !!(open && varMode));
+    const palette = document.getElementById('toolbar-modular-palette');
+    const backBtn = document.getElementById('toolbar-modular-draw-back');
+    if (palette) palette.style.display = open && !varMode ? 'flex' : 'none';
+    if (backBtn) {
+      const mTab = this._modularToolbarTab || 'livedata';
+      backBtn.style.display = open && mTab === 'drawing' ? 'flex' : 'none';
+    }
+
+    const markerHost = document.getElementById('touch-marker-pickers-host-modular');
+    if (markerHost) markerHost.setAttribute('aria-hidden', open && varMode ? 'false' : 'true');
+
+    this._applyModularMarkerPickersDocking(varMode, open);
+
+    if (open && !varMode) this.syncModularPaletteSelection();
+
+    if (this._liveDataModalOpen && typeof this._positionLiveDataModalBesideToolbar === 'function') {
+      requestAnimationFrame(() => this._positionLiveDataModalBesideToolbar());
+    }
+  }
+
+  syncModularContextPanelFromState() {
+    this.syncModularLeftPanelFromState();
+  }
+
+  setupModularToolbarTabs() {
+    const tabsRoot = document.querySelector('.toolbar-modular-tabs');
+    if (!tabsRoot || tabsRoot._touchModularTabsBound) return;
+    tabsRoot._touchModularTabsBound = true;
+    this._modularToolbarTab = this._readModularToolbarTab();
+    this._setModularToolbarTab(this._modularToolbarTab);
+    const onPick = (tab) => {
+      if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+      this._setModularToolbarTab(tab);
+      if (tab === 'drawing' && typeof this.setLiveDataModalOpen === 'function') {
+        this.setLiveDataModalOpen(false);
+      }
+      if (tab === 'livedata' && this.telestrationTools && typeof this.telestrationTools.setTool === 'function') {
+        this.telestrationTools.setTool('navigate');
+        if (this.animationSystem && typeof this.animationSystem.deactivate === 'function') {
+          this.animationSystem.deactivate();
+        }
+      }
+      if (tab === 'drawing') {
+        if (this.animationSystem && typeof this.animationSystem.deactivate === 'function') {
+          this.animationSystem.deactivate();
+        }
+        if (this.telestrationTools && typeof this.telestrationTools.setTool === 'function') {
+          const t = this.telestrationTools.currentTool;
+          const isMapOrLegacyMarker =
+            (t && typeof t === 'string' && t.startsWith('map-svg-')) ||
+            (t && typeof t === 'string' && (t.startsWith('marker-') || t.startsWith('anim-'))) ||
+            (t && ['pin', 'radar', 'explosion', 'flag', 'soldier'].includes(t));
+          if (isMapOrLegacyMarker) {
+            this.telestrationTools.setTool('navigate');
+          }
+        }
+      }
+      this.syncModularLeftPanelFromState();
+      try {
+        if (typeof this.updateZoomControlsPosition === 'function') this.updateZoomControlsPosition();
+      } catch (_) {}
+    };
+    tabsRoot.addEventListener('click', (e) => {
+      const btn = e.target && e.target.closest && e.target.closest('[data-toolbar-modular-tab]');
+      if (!btn || !tabsRoot.contains(btn)) return;
+      const tab = btn.getAttribute('data-toolbar-modular-tab');
+      if (tab !== 'drawing') return;
+      e.preventDefault();
+      onPick(tab);
+    });
+    const drawBack = document.getElementById('toolbar-modular-draw-back');
+    if (drawBack && !drawBack._touchModularDrawBackBound) {
+      drawBack._touchModularDrawBackBound = true;
+      drawBack.addEventListener('click', (e) => {
+        e.preventDefault();
+        onPick('livedata');
+      });
+    }
+    this.setupLiveDataModal();
+    this.syncModularLeftPanelFromState();
+  }
+
+  /**
+   * Live Data layers panel (modular): toggled from « Live Data » on the marker column.
+   * Non-modal: no full-screen backdrop, map and other toolbar controls stay usable.
+   */
+  setupLiveDataModal() {
+    if (this._liveDataModalSetup) return;
+    const modal = document.getElementById('touch-live-data-modal');
+    const toggle = document.getElementById('touch-live-data-modal-toggle');
+    if (!modal || !toggle) return;
+    this._liveDataModalSetup = true;
+    this._liveDataModalOpen = false;
+
+    const close = () => this.setLiveDataModalOpen(false);
+    modal.querySelectorAll('[data-touch-live-data-close]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.preventDefault();
+        close();
+      });
+    });
+
+    if (!toggle._touchLiveDataToggleBound) {
+      toggle._touchLiveDataToggleBound = true;
+      toggle.addEventListener('click', (e) => {
+        if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.setLiveDataModalOpen(!this._liveDataModalOpen);
+      });
+    }
+
+    modal.addEventListener('click', (e) => {
+      const news = e.target && e.target.closest && e.target.closest('.touch-live-data-modal__news-row');
+      if (news && modal.contains(news)) {
+        e.preventDefault();
+        const on = news.classList.toggle('touch-live-data-modal__news-row--on');
+        news.setAttribute('aria-pressed', on ? 'true' : 'false');
+        this._updateLiveDataModalFooter();
+        return;
+      }
+      const geo = e.target && e.target.closest && e.target.closest('.touch-live-data-modal__geo-row');
+      if (geo && modal.contains(geo)) {
+        e.preventDefault();
+        const pressed = geo.getAttribute('aria-pressed') === 'true';
+        geo.setAttribute('aria-pressed', pressed ? 'false' : 'true');
+        this._updateLiveDataModalFooter();
+      }
+    });
+
+    modal.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t && t.classList && t.classList.contains('touch-live-data-modal__cb')) {
+        this._updateLiveDataModalFooter();
+      }
+    });
+
+    const clearBtn = document.getElementById('touch-live-data-clear-all');
+    if (clearBtn && !clearBtn._touchLiveDataClearBound) {
+      clearBtn._touchLiveDataClearBound = true;
+      clearBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        modal.querySelectorAll('.touch-live-data-modal__cb').forEach((c) => {
+          c.checked = false;
+        });
+        modal.querySelectorAll('.touch-live-data-modal__news-row').forEach((r) => {
+          r.classList.remove('touch-live-data-modal__news-row--on');
+          r.setAttribute('aria-pressed', 'false');
+        });
+        modal.querySelectorAll('.touch-live-data-modal__geo-row').forEach((r) => {
+          r.setAttribute('aria-pressed', 'false');
+        });
+        this._updateLiveDataModalFooter();
+      });
+    }
+
+    if (!this._liveDataModalEscapeBound) {
+      this._liveDataModalEscapeBound = true;
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || !this._liveDataModalOpen) return;
+        this.setLiveDataModalOpen(false);
+      });
+    }
+
+    if (!this._liveDataModalResizeBound) {
+      this._liveDataModalResizeBound = true;
+      const onResize = () => {
+        if (this._liveDataModalOpen && typeof this._positionLiveDataModalBesideToolbar === 'function') {
+          this._positionLiveDataModalBesideToolbar();
+        }
+      };
+      window.addEventListener('resize', onResize);
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
+    }
+
+    this._updateLiveDataModalFooter();
+  }
+
+  /** Align Live Data sheet just left of the modular `#broadcast-toolbar` cluster (marker column on the right). */
+  _positionLiveDataModalBesideToolbar() {
+    const modal = document.getElementById('touch-live-data-modal');
+    const tb = document.getElementById('broadcast-toolbar');
+    if (!modal || !tb || !document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+    const r = tb.getBoundingClientRect();
+    if (!Number.isFinite(r.left)) return;
+    const vw = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+    const gap = 10;
+    const raw = vw - r.left + gap;
+    const inset = Math.max(12, Math.min(raw, vw - 100));
+    modal.style.setProperty('padding-right', `${inset}px`);
+  }
+
+  setLiveDataModalOpen(open) {
+    if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+    const modal = document.getElementById('touch-live-data-modal');
+    const toggle = document.getElementById('touch-live-data-modal-toggle');
+    if (!modal || !toggle) return;
+    this._liveDataModalOpen = !!open;
+    modal.classList.toggle('touch-live-data-modal--open', this._liveDataModalOpen);
+    modal.setAttribute('aria-hidden', this._liveDataModalOpen ? 'false' : 'true');
+    toggle.setAttribute('aria-expanded', this._liveDataModalOpen ? 'true' : 'false');
+    toggle.classList.toggle('toolbar-modular-live-data-toggle--open', this._liveDataModalOpen);
+    if (this._liveDataModalOpen) {
+      if (typeof this._updateLiveDataModalFooter === 'function') {
+        this._updateLiveDataModalFooter();
+      }
+      requestAnimationFrame(() => {
+        if (typeof this._positionLiveDataModalBesideToolbar === 'function') {
+          this._positionLiveDataModalBesideToolbar();
+        }
+      });
+    } else {
+      modal.style.removeProperty('padding-right');
+    }
+  }
+
+  _updateLiveDataModalFooter() {
+    const modal = document.getElementById('touch-live-data-modal');
+    const summary = document.getElementById('touch-live-data-active-summary');
+    const badge = document.getElementById('touch-live-data-modal-title-badge');
+    if (!modal || !summary) return;
+    const boxes = modal.querySelectorAll('.touch-live-data-modal__cb');
+    const news = modal.querySelectorAll('.touch-live-data-modal__news-row');
+    const geos = modal.querySelectorAll('.touch-live-data-modal__geo-row');
+    let active = 0;
+    boxes.forEach((c) => {
+      if (c.checked) active++;
+    });
+    news.forEach((r) => {
+      if (r.classList.contains('touch-live-data-modal__news-row--on')) active++;
+    });
+    geos.forEach((r) => {
+      if (r.getAttribute('aria-pressed') === 'true') active++;
+    });
+    const total = boxes.length + news.length + geos.length;
+    summary.textContent = `${active} of ${total} active`;
+    if (badge) badge.textContent = String(total);
+  }
 
   setupGlobalEvents() {
     this._installPersistActiveStoryOnLeave();
@@ -1734,31 +2399,41 @@ class BroadcastTelestrationApp {
       this._refreshSlotIndicators();
     });
 
-    // Marker button events - unified handler (Category 1: Static Markers + Category 2: Directional)
-    const markerTypes = ['pin', 'radar', 'explosion', 'flag', 'soldier'];
-    markerTypes.forEach(type => {
-      const buttonId = `marker-${type}`;
-      const element = document.getElementById(buttonId);
-      
-      if (element) {
-        this.buttonManager.setupButtonPair(element, {
-          category: 'marker',
-          colorPickerAction: 'marker',
-          handler: (e) => {
-            window.logger && window.logger.log(`Activated marker: ${type}`, 'markers');
-            this.telestrationTools.setTool(type);
-            
-            // Handle picker visibility when specific markers are selected
-            this.handleFlagPickerVisibility(type);
-            this.handleRadarPickerVisibility(type);
-            this.handleVesselPickerVisibility('marker');
-          }
-        });
+    // Map icons panel: map-svg-01 … map-svg-22 (all icon_svgs files). map-svg-01 / map-svg-22 = zoom (see index grid order).
+    const mapSvgIds = Array.isArray(window.TOUCH_MAP_SVG_TOOLBAR_IDS) ? window.TOUCH_MAP_SVG_TOOLBAR_IDS : [];
+    mapSvgIds.forEach((buttonId) => {
+      if (
+        buttonId === 'map-svg-01' ||
+        buttonId === 'map-svg-22' ||
+        buttonId === 'map-svg-11' ||
+        buttonId === 'map-svg-12'
+      ) {
+        return;
       }
+      const element = document.getElementById(buttonId);
+      if (!element) return;
+      this.buttonManager.setupButtonPair(element, {
+        category: 'marker',
+        colorPickerAction: 'marker',
+        handler: () => {
+          window.logger && window.logger.log(`Activated map toolbar slot: ${buttonId}`, 'markers');
+          if (document.documentElement.classList.contains('touch-toolbar-layout-modular')) {
+            this._setModularToolbarTab('livedata');
+            if (typeof this.setLiveDataModalOpen === 'function') this.setLiveDataModalOpen(false);
+          }
+          this.telestrationTools.setTool(buttonId);
+          this.handleFlagPickerVisibility(buttonId);
+          this.handleRadarPickerVisibility(buttonId);
+          this.handleVesselPickerVisibility('marker');
+          this.syncModularLeftPanelFromState();
+        }
+      });
     });
+    this._setupMapToolbarZoomSlots();
+    this._setupMapToolbarUndoClearSlots();
 
     // Telestration tool button events - unified handler
-    const telestrationTools = ['draw', 'arrow', 'region', 'ruler', 'polyregion', 'patharrow', 'navigate'];
+    const telestrationTools = ['draw', 'arrow', 'region', 'ruler', 'polyregion', 'patharrow', 'circle_solid', 'circle_hollow', 'square', 'square_hollow', 'navigate'];
     telestrationTools.forEach(tool => {
       const buttonId = `tool-${tool}`;
       const element = document.getElementById(buttonId);
@@ -1768,23 +2443,13 @@ class BroadcastTelestrationApp {
           category: 'tool',
           colorPickerAction: tool,
           handler: (e) => {
-            window.logger && window.logger.log(`Activated telestration tool: ${tool}`, 'telestration');
-            
-            // Hide flag and radar pickers when switching to telestration tools
-            this.handleFlagPickerVisibility('telestration');
-            this.handleRadarPickerVisibility('telestration');
-            this.handleVesselPickerVisibility('telestration');
-            
-            // Deactivate animation mode when switching to DRAWING tools (not navigate)
-            if (this.animationSystem && tool !== 'navigate') {
-              this.animationSystem.deactivate();
-            }
-            
-            this.telestrationTools.setTool(tool);
+            this._applyTelestrationToolActivation(buttonId);
           }
         });
       }
     });
+
+    this._setupTelestrationMirrorButtons();
 
     // Color picker button events
     this.setupColorPickerEvents();
@@ -1796,7 +2461,8 @@ class BroadcastTelestrationApp {
     this.setupFlagPickerEvents();
     this.setupRadarPickerEvents();
     this.setupVesselPickerEvents();
-    
+
+    this._syncFlagPickerThumbUrls();
     // Initialize flag picker with Iran flag selected
     this.initializeFlagPickerSelection();
     
@@ -1806,71 +2472,6 @@ class BroadcastTelestrationApp {
 
     // Media buttons are now handled by MediaManager with proper touch events
     // No need for manual setup here
-
-    // Clear all button - unified handler with special media logic
-    const clearBtn = document.getElementById('clear-all');
-    if (clearBtn) {
-      this.buttonManager.setupButtonPair(clearBtn, {
-        category: 'utility',
-        colorPickerAction: 'clear',
-        preventMedia: false,
-        handler: (e) => {
-          window.logger && window.logger.log('🗑️ Clear all activated', 'system');
-          
-          // Hide flag and radar pickers when clearing
-          this.handleFlagPickerVisibility('clear');
-          this.handleRadarPickerVisibility('clear');
-          this.handleVesselPickerVisibility('clear');
-          
-          this.clearAll();
-        }
-      });
-    }
-
-    // Undo button - unified handler with proper feedback
-    const undoBtn = document.getElementById('undo-last');
-    if (undoBtn) {
-      window.logger && window.logger.log('🔧 Setting up undo button event handlers', 'system');
-      
-      // Clear any existing event listeners to prevent duplicates
-      const newUndoBtn = undoBtn.cloneNode(true);
-      undoBtn.parentNode.replaceChild(newUndoBtn, undoBtn);
-      
-      this.buttonManager.setupButtonPair(newUndoBtn, {
-        category: 'utility',
-        preventMedia: false,
-        handler: (e) => {
-          const timestamp = Date.now();
-          window.logger && window.logger.log(`↶ Undo activated at ${timestamp} - Event type: ${e.type}`, 'system');
-          this.undoLast();
-        }
-      });
-    }
-
-    // Animation buttons - unified handler (Category 4: Path Animation Markers)
-    const animationTypes = ['jet', 'missile', 'airstrike', 'vessel'];  // Match actual asset files
-    animationTypes.forEach(type => {
-      const buttonId = `anim-${type}`;
-      const element = document.getElementById(buttonId);
-      
-      if (element) {
-        this.buttonManager.setupButtonPair(element, {
-          category: 'animation',
-          colorPickerAction: 'animation',
-          handler: (e) => {
-            // Hide flag and radar pickers when switching to animation tools
-            this.handleFlagPickerVisibility('animation');
-            this.handleRadarPickerVisibility('animation');
-            this.handleVesselPickerVisibility(type);
-            
-            if (this.animationSystem) {
-              const actualType = type === 'vessel' ? (this.currentVesselType || 'vessel_war') : type;
-              this.animationSystem.setAnimationType(actualType);
-            }
-          }
-        });
-      }
-    });
 
     // Dev Tools - Force refresh button
     document.getElementById('dev-force-refresh')?.addEventListener('click', (e) => {
@@ -1984,6 +2585,11 @@ class BroadcastTelestrationApp {
       ['click', 'touchend'].forEach((ev) => {
         pmBtn.addEventListener(ev, onPmToolbarOpen, { passive: false, capture: true });
       });
+    }
+    this.setupModularToolbarSwatches();
+    this.setupModularToolbarTabs();
+    if (typeof this.syncModularLeftPanelFromState === 'function') {
+      this.syncModularLeftPanelFromState();
     }
     this._setBroadcastMode('onair');
   }
@@ -4561,6 +5167,19 @@ class BroadcastTelestrationApp {
         }
       } catch (_) {}
     }
+
+    try {
+      const qs = new URLSearchParams(window.location.search || '');
+      const wantScene = qs.get('scene') === '1' || qs.get('panel') === 'scene';
+      if (wantScene && typeof this.openScenePanel === 'function') {
+        const tab = String(qs.get('sceneTab') || 'storymanager').toLowerCase();
+        setTimeout(() => {
+          try {
+            this.openScenePanel(tab);
+          } catch (_) {}
+        }, 0);
+      }
+    } catch (_) {}
   }
 
   /** @deprecated Scene panel is viewport-docked; kept for callers that still invoke it. */
@@ -4661,8 +5280,8 @@ class BroadcastTelestrationApp {
     });
     if (col1.childNodes.length) container.appendChild(col1);
     if (col2.childNodes.length) container.appendChild(col2);
-    const grid = container.closest('.single-column-grid');
-    if (grid) grid.classList.toggle('has-toolbar-scenes', assigned.length > 0);
+    const locGrid = document.querySelector('.locations-cell .single-column-grid');
+    if (locGrid) locGrid.classList.toggle('has-toolbar-scenes', assigned.length > 0);
   }
 
   // ── Slot indicator helpers ───────────────────────────────────────────────────
@@ -4810,9 +5429,13 @@ class BroadcastTelestrationApp {
     const openAccountModal = (hash) => {
       closeAccountModal();
       const rawHash = typeof hash === 'string' ? hash.replace(/^#/, '').trim() : '';
-      // Signed-in flows (password / TOTP settings) need the full account page — no iframe.
+      if (rawHash === 'register') {
+        window.location.assign('/login.html#register');
+        return;
+      }
+      // Password / TOTP / profile: full settings page — no iframe.
       if (rawHash && rawHash !== 'login') {
-        window.location.assign('/account.html#' + rawHash);
+        window.location.assign('/settings.html#' + rawHash);
         return;
       }
 
@@ -4862,7 +5485,7 @@ class BroadcastTelestrationApp {
       tabRegister.textContent = 'Register';
       tabRegister.addEventListener('click', () => {
         closeAccountModal();
-        window.location.assign('/account.html#register');
+        window.location.assign('/login.html#register');
       });
       nav.appendChild(tabSignIn);
       nav.appendChild(tabRegister);
@@ -4915,7 +5538,7 @@ class BroadcastTelestrationApp {
       const footerNote = document.createElement('p');
       footerNote.className = 'touch-inline-login-footer-note';
       footerNote.innerHTML =
-        '<a href="/account.html" class="touch-inline-login-external">Password change &amp; security</a> — opens full account page';
+        '<a href="/settings.html" class="touch-inline-login-external">Password, TOTP &amp; profile</a> — opens settings';
 
       const cardClick = (e) => {
         if (e.target.closest && e.target.closest('a.touch-inline-login-dismiss')) {
@@ -4928,7 +5551,7 @@ class BroadcastTelestrationApp {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
         e.preventDefault();
         closeAccountModal();
-        window.location.assign(a.getAttribute('href') || '/account.html');
+        window.location.assign(a.getAttribute('href') || '/settings.html');
       };
       card.addEventListener('click', cardClick);
 
@@ -4964,7 +5587,7 @@ class BroadcastTelestrationApp {
           }
           if (j.totpSetupRequired) {
             closeAccountModal();
-            window.location.assign('/account.html');
+            window.location.assign('/login.html');
             return;
           }
           closeAccountModal();
@@ -7414,6 +8037,8 @@ class BroadcastTelestrationApp {
     try {
       const cfg = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
       if (cfg && cfg.onAirMinimapEnabled === false) return;
+      const qOnly = cfg && cfg.qatarOnlyMap;
+      if (qOnly && qOnly.enabled && qOnly.hideOnAirMinimap !== false) return;
       const map = this.mapCore && this.mapCore.getMap && this.mapCore.getMap();
       if (!map || typeof window.OnAirMinimap !== 'function') return;
       if (this._onAirMinimap) return;
@@ -7443,7 +8068,11 @@ class BroadcastTelestrationApp {
     this._resetToBaseMap();
     const map = this.mapCore && this.mapCore.getMap();
     if (map) {
-      map.flyTo([50.4501, 30.5234], 6, { animate: true, duration: 1.5 });
+      const v =
+        typeof window.TOUCH_getStartupMapView === 'function'
+          ? window.TOUCH_getStartupMapView()
+          : { lat: 25.3, lng: 51.02, zoom: 9.25 };
+      map.flyTo([v.lat, v.lng], v.zoom, { animate: true, duration: 1.5 });
     }
     if (typeof this._refreshSlotIndicators === 'function') this._refreshSlotIndicators(null);
   }
@@ -9629,6 +10258,10 @@ class BroadcastTelestrationApp {
     this.initializeRadarPickerPosition();
     // Initialize vessel picker position relative to toolbar
     this.initializeVesselPickerPosition();
+
+    if (typeof window.TOUCH_relocateZoomForToolbarLayout === 'function') {
+      window.TOUCH_relocateZoomForToolbarLayout();
+    }
     
     // Initialize zoom controls position and events
     this.initializeZoomControlsPosition();
@@ -9668,6 +10301,7 @@ class BroadcastTelestrationApp {
     
     // Touch events for multitouch displays - optimized for performance
     this.addTouchEvent(toolbar, 'touchstart', (e) => {
+      if (document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
       if (e.touches.length !== 1) return;
       // Don't start drag when touch is on a button/control (same as mousedown) — prevents toolbar following finger after tapping a preset/button
       const target = e.target && e.target.closest ? e.target.closest('button, input, select, a, label') : null;
@@ -9751,6 +10385,7 @@ class BroadcastTelestrationApp {
     
     // Fallback mouse events (for development)
     toolbar.addEventListener('mousedown', (e) => {
+      if (document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
       if (e.target.closest('button, input, select, a, label')) return;
       e.preventDefault();
       dragging = true;
@@ -10032,7 +10667,16 @@ class BroadcastTelestrationApp {
     const colorPicker = document.getElementById('color-picker');
     if (!colorPicker) return;
 
-    if (['draw', 'arrow', 'region', 'polyregion', 'patharrow'].includes(tool)) {
+    const modular = document.documentElement.classList.contains('touch-toolbar-layout-modular');
+    const usesTelestrationColor = ['draw', 'arrow', 'region', 'ruler', 'polyregion', 'patharrow', 'circle_solid', 'circle_hollow', 'square', 'square_hollow'].includes(tool);
+
+    if (modular) {
+      colorPicker.style.display = 'none';
+      if (usesTelestrationColor) this.syncModularPaletteSelection();
+      return;
+    }
+
+    if (usesTelestrationColor) {
       colorPicker.style.display = 'flex';
       this.restoreColorPickerSelection();
     } else {
@@ -10045,8 +10689,15 @@ class BroadcastTelestrationApp {
     const flagPicker = document.getElementById('flag-picker');
     if (!flagPicker) return;
 
-    // Show flag picker only for flag marker
-    if (markerType === 'flag') {
+    const flagSlot = (typeof window !== 'undefined' && window.TOUCH_FLAG_MAP_SVG_SLOT) || 'map-svg-20';
+    // Show flag picker for legacy flag tools and any map cell that places on-map flag art (see TOUCH_isFlagPickerMapSvgTool).
+    if (
+      markerType === 'flag' ||
+      markerType === 'marker-flag' ||
+      markerType === flagSlot ||
+      (typeof window.TOUCH_isFlagPickerMapSvgTool === 'function' && window.TOUCH_isFlagPickerMapSvgTool(markerType))
+    ) {
+      this._syncFlagPickerThumbUrls();
       flagPicker.style.display = 'flex';
       
       // Ensure proper selection state is maintained when showing flag picker
@@ -10063,7 +10714,7 @@ class BroadcastTelestrationApp {
     if (!radarPicker) return;
 
     // Show radar picker only for radar marker
-    if (markerType === 'radar') {
+    if (markerType === 'radar' || markerType === 'marker-radar') {
       radarPicker.style.display = 'flex';
       
       // Ensure proper selection state is maintained when showing radar picker
@@ -10076,15 +10727,7 @@ class BroadcastTelestrationApp {
 
   // Show/hide vessel picker based on selected animation
   handleVesselPickerVisibility(animationType) {
-    const vesselPicker = document.getElementById('vessel-picker');
-    if (!vesselPicker) return;
-    if (animationType === 'vessel') {
-      vesselPicker.style.display = 'flex';
-      this.restoreVesselPickerSelection();
-      requestAnimationFrame(() => this.updateVesselPickerPosition());
-    } else {
-      vesselPicker.style.display = 'none';
-    }
+    void animationType;
   }
 
   // Set up color picker button events
@@ -10101,6 +10744,47 @@ class BroadcastTelestrationApp {
         }
       });
     });
+  }
+
+  /**
+   * FLAGS strip: same WebP sprite sheets as map markers, but first frame only (no animation).
+   * Map markers use `MarkerSystem.createFlagIcon`; wave motion follows `TOUCH_CONFIG.map.flagSprite.animateWave`.
+   */
+  _syncFlagPickerThumbUrls() {
+    const MS = window.MarkerSystem;
+    const map = MS && (MS.ONMAP_FLAG_IMAGE || MS.ONMAP_FLAG_WEBP);
+    if (!map || typeof window === 'undefined' || !window.location) return;
+    if (!Array.isArray(this._touchFlagThumbObjectUrls)) this._touchFlagThumbObjectUrls = [];
+    this._touchFlagThumbObjectUrls.forEach((u) => {
+      try {
+        URL.revokeObjectURL(u);
+      } catch (_) {}
+    });
+    this._touchFlagThumbObjectUrls = [];
+    /** Same resolution as `MarkerSystem.absRootAssetUrl` (handles file: and origin "null"). */
+    const absRoot = (rel) =>
+      MS && typeof MS.absRootAssetUrl === 'function'
+        ? MS.absRootAssetUrl(rel)
+        : (() => {
+            const rel0 = String(rel).replace(/^\/+/, '');
+            const path = '/' + rel0.split('/').map((s) => encodeURIComponent(s)).join('/');
+            try {
+              return new URL(path, window.location.href).href;
+            } catch (_) {
+              return path;
+            }
+          })();
+    const v = window.TOUCH_FLAG_ASSET_V != null ? String(window.TOUCH_FLAG_ASSET_V) : '8';
+    const modular = document.documentElement.classList.contains('touch-toolbar-layout-modular');
+    const thumbPx = modular ? 40 : 32;
+    const applySprite = (sel, rel) => {
+      const el = document.querySelector(sel);
+      if (!el || !rel || !MS || typeof MS.styleFlagSpriteElement !== 'function') return;
+      const url = `${absRoot(rel)}${rel.includes('?') ? '&' : '?'}touchFlag=${encodeURIComponent(v)}`;
+      MS.styleFlagSpriteElement(el, url, thumbPx, false);
+    };
+    applySprite('#flag-iran .flag-btn-thumb', map.flag_iran);
+    applySprite('#flag-usa .flag-btn-thumb', map.flag_usa);
   }
 
   // Set up flag picker button events
@@ -10176,24 +10860,7 @@ class BroadcastTelestrationApp {
   }
 
   // Set up vessel picker button events
-  setupVesselPickerEvents() {
-    const vesselButtons = document.querySelectorAll('.vessel-btn');
-    vesselButtons.forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const vessel = btn.getAttribute('data-vessel');
-        this.currentVesselType = `vessel_${vessel}`;
-        document.querySelectorAll('.vessel-btn').forEach(vesselBtn => vesselBtn.classList.remove('selected'));
-        btn.classList.add('selected');
-        if (this.animationSystem) this.animationSystem.setAnimationType(this.currentVesselType);
-      });
-      this.addTouchEvent(btn, 'touchend', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        btn.click();
-      });
-    });
-  }
+  setupVesselPickerEvents() {}
 
   // Initialize color picker with default color selection
   initializeColorPickerSelection() {
@@ -10237,11 +10904,40 @@ class BroadcastTelestrationApp {
 
   // Initialize vessel picker with default vessel selection
   initializeVesselPickerSelection() {
-    const warButton = document.querySelector('.vessel-btn[data-vessel="war"]');
-    if (warButton) {
-      this.currentVesselType = 'vessel_war';
-      warButton.classList.add('selected');
-    }
+    this.currentVesselType = 'vessel_war';
+  }
+
+  _normalizeTelestrationHex(c) {
+    if (c == null || typeof c !== 'string') return '';
+    const s = c.trim().toLowerCase();
+    if (!/^#[0-9a-f]{6}$/.test(s)) return s;
+    return s;
+  }
+
+  /** Modular palette: mark the swatch that matches currentTelestrationColor (incl. color-red / color-blue triggers). */
+  syncModularPaletteSelection() {
+    const root = document.getElementById('broadcast-toolbar');
+    if (!root) return;
+    const hex = this._normalizeTelestrationHex(this.currentTelestrationColor);
+    root.querySelectorAll('.toolbar-modular-swatch').forEach((s) => s.classList.remove('toolbar-modular-swatch--selected'));
+    if (!hex) return;
+
+    const swatches = root.querySelectorAll('.toolbar-modular-swatch');
+    swatches.forEach((sw) => {
+      const ds = sw.getAttribute('data-touch-swatch');
+      if (ds && this._normalizeTelestrationHex(ds) === hex) {
+        sw.classList.add('toolbar-modular-swatch--selected');
+        return;
+      }
+      const trig = sw.getAttribute('data-touch-trigger');
+      if (trig) {
+        const btn = document.getElementById(trig);
+        const dc = btn && btn.getAttribute('data-color');
+        if (dc && this._normalizeTelestrationHex(dc) === hex) {
+          sw.classList.add('toolbar-modular-swatch--selected');
+        }
+      }
+    });
   }
 
   // Restore proper color picker selection state
@@ -10259,6 +10955,7 @@ class BroadcastTelestrationApp {
     } else {
       window.logger && window.logger.warn(`🎨 Could not find button for current color: ${this.currentTelestrationColor}`, 'telestration');
     }
+    this.syncModularPaletteSelection();
   }
 
   // Restore proper flag picker selection state
@@ -10297,12 +10994,7 @@ class BroadcastTelestrationApp {
   }
 
   // Restore proper vessel picker selection state
-  restoreVesselPickerSelection() {
-    document.querySelectorAll('.vessel-btn').forEach(btn => btn.classList.remove('selected'));
-    const currentVesselType = this.currentVesselType || 'vessel_war';
-    const currentButton = document.querySelector(`.vessel-btn[data-vessel="${currentVesselType.replace('vessel_', '')}"]`);
-    if (currentButton) currentButton.classList.add('selected');
-  }
+  restoreVesselPickerSelection() {}
 
   // Select a color and update UI
   selectColor(color, buttonElement) {
@@ -10320,6 +11012,7 @@ class BroadcastTelestrationApp {
     if (this.telestrationTools) {
       this.telestrationTools.setCurrentColor(color);
     }
+    this.syncModularPaletteSelection();
   }
 
   // Select a flag and update UI
@@ -10383,7 +11076,8 @@ class BroadcastTelestrationApp {
     const flagPicker = document.getElementById('flag-picker');
     
     if (!toolbar || !flagPicker) return;
-    
+    if (flagPicker.classList.contains('toolbar-modular-picker--docked')) return;
+
     const toolbarStyle = window.getComputedStyle(toolbar);
 
     const currentToolbarLeft = toolbarX !== null ? toolbarX : (parseInt(toolbarStyle.left) || 76);
@@ -10423,7 +11117,8 @@ class BroadcastTelestrationApp {
     const radarPicker = document.getElementById('radar-picker');
     
     if (!toolbar || !radarPicker) return;
-    
+    if (radarPicker.classList.contains('toolbar-modular-picker--docked')) return;
+
     const toolbarStyle = window.getComputedStyle(toolbar);
 
     const currentToolbarLeft = toolbarX !== null ? toolbarX : (parseInt(toolbarStyle.left) || 76);
@@ -10457,36 +11152,9 @@ class BroadcastTelestrationApp {
     this.updateRadarPickerPosition();
   }
 
-  updateVesselPickerPosition(toolbarX = null, toolbarY = null) {
-    const toolbar = document.getElementById('broadcast-toolbar');
-    const vesselPicker = document.getElementById('vessel-picker');
-    const vesselBtn = document.getElementById('anim-vessel');
-    if (!toolbar || !vesselPicker || !vesselBtn) return;
-    const toolbarStyle = window.getComputedStyle(toolbar);
-    const currentToolbarLeft = toolbarX !== null ? toolbarX : (parseInt(toolbarStyle.left) || 76);
+  updateVesselPickerPosition() {}
 
-    let pickerW = vesselPicker.offsetWidth;
-    let pickerH = vesselPicker.offsetHeight;
-    if (!pickerW || !pickerH) {
-      const prevDisp = vesselPicker.style.display;
-      const prevVis = vesselPicker.style.visibility;
-      vesselPicker.style.display = 'flex';
-      vesselPicker.style.visibility = 'hidden';
-      pickerW = vesselPicker.offsetWidth || 45;
-      pickerH = vesselPicker.offsetHeight || 1;
-      vesselPicker.style.display = prevDisp;
-      vesselPicker.style.visibility = prevVis;
-    }
-
-    vesselPicker.style.left = (currentToolbarLeft - pickerW + 1) + 'px';
-    const rect = vesselBtn.getBoundingClientRect();
-    // Bottom-align picker with main vessel tool (column grows upward)
-    vesselPicker.style.top = (rect.bottom - pickerH) + 'px';
-  }
-
-  initializeVesselPickerPosition() {
-    this.updateVesselPickerPosition();
-  }
+  initializeVesselPickerPosition() {}
 
   // ===== COLOR PICKER POSITION METHODS =====
 
@@ -10494,11 +11162,12 @@ class BroadcastTelestrationApp {
     const toolbar     = document.getElementById('broadcast-toolbar');
     const colorPicker = document.getElementById('color-picker');
     if (!toolbar || !colorPicker) return;
+    if (document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
 
     const toolbarStyle = window.getComputedStyle(toolbar);
     const toolbarRect  = toolbar.getBoundingClientRect();
 
-    const currentLeft = toolbarX !== null ? toolbarX : (parseInt(toolbarStyle.left) || 30);
+    const currentLeft = toolbarX !== null ? toolbarX : toolbarRect.left;
 
     // X: just to the left of the toolbar, with 1px overlap (same as zoom panel)
     // Measure actual width; if hidden (display:none) offsetWidth is 0, so force a quick measure
@@ -10539,6 +11208,25 @@ class BroadcastTelestrationApp {
 
     if (!toolbar || !zoomControls) return;
 
+    if (document.documentElement.classList.contains('touch-toolbar-layout-modular')) {
+      zoomControls.style.left = '';
+      zoomControls.style.top = '';
+      zoomControls.style.visibility = 'hidden';
+      zoomControls.style.pointerEvents = 'none';
+      if (settingsPanel) {
+        const tr = toolbar.getBoundingClientRect();
+        const settRect = settingsPanel.getBoundingClientRect();
+        const settH = settRect.height < 10 ? 78 : settRect.height;
+        let settW = settingsPanel.offsetWidth;
+        if (!settW || settW < 10) settW = 44;
+        settingsPanel.style.left = `${Math.max(8, tr.right - settW - 12)}px`;
+        settingsPanel.style.top = `${Math.max(8, tr.top - settH - 4)}px`;
+        settingsPanel.style.visibility = 'visible';
+      }
+      if (typeof this.clampOpenScenePanelToViewport === 'function') this.clampOpenScenePanelToViewport();
+      return;
+    }
+
     const toolbarRect = toolbar.getBoundingClientRect();
     const currentLeft  = toolbarX !== null ? toolbarX : toolbarRect.left;
     const currentTop   = toolbarY !== null ? toolbarY : toolbarRect.top;
@@ -10573,6 +11261,67 @@ class BroadcastTelestrationApp {
   // Initialize zoom controls position relative to toolbar
   initializeZoomControlsPosition() {
     this.updateZoomControlsPosition();
+  }
+
+  /**
+   * Modular map strip: map-svg-01 (+) and map-svg-22 (−) use the same assets as placement slots
+   * but call fly zoom — not `setTool` / marker placement (see telestration.isToolbarSvgPlacementTool).
+   */
+  _setupMapToolbarZoomSlots() {
+    const zoomIn = document.getElementById('map-svg-01');
+    const zoomOut = document.getElementById('map-svg-22');
+    if (!zoomIn || !zoomOut) return;
+    const bind = (el, zoomFn) => {
+      this.addTouchEvent(
+        el,
+        'touchstart',
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          el.classList.add('touch-pressed');
+          zoomFn.call(this);
+        },
+        true
+      );
+      this.addTouchEvent(el, 'touchend', () => el.classList.remove('touch-pressed'), true);
+      this.addTouchEvent(el, 'touchcancel', () => el.classList.remove('touch-pressed'), true);
+      el.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        zoomFn.call(this);
+      });
+    };
+    bind(zoomIn, this.handleZoomIn);
+    bind(zoomOut, this.handleZoomOut);
+  }
+
+  /** Last row: map-svg-12 = files[11] Button_margin-1 (undo); map-svg-11 = files[10] Button_margin (trash). */
+  _setupMapToolbarUndoClearSlots() {
+    const undoBtn = document.getElementById('map-svg-12');
+    const clearBtn = document.getElementById('map-svg-11');
+    if (!undoBtn || !clearBtn) return;
+    const bind = (el, fn) => {
+      this.addTouchEvent(
+        el,
+        'touchstart',
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          el.classList.add('touch-pressed');
+          fn.call(this);
+        },
+        true
+      );
+      this.addTouchEvent(el, 'touchend', () => el.classList.remove('touch-pressed'), true);
+      this.addTouchEvent(el, 'touchcancel', () => el.classList.remove('touch-pressed'), true);
+      el.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        fn.call(this);
+      });
+    };
+    bind(undoBtn, this.undoLast);
+    bind(clearBtn, this.clearAll);
   }
 
   // Initialize zoom controls event handlers

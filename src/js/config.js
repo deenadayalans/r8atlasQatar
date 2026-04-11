@@ -11,7 +11,23 @@ window.TOUCH_CONFIG = {
   ui: {
     // Scene panel UI language switch (EN/AR).
     // Default false: keep Scene panel UI in English only and hide EN/AR button.
-    enableArabicSceneMaker: false
+    enableArabicSceneMaker: false,
+    // Main map toolbar: 'classic' = current 2-col grids + scene column; 'modular' = Figma-style panels
+    // (palette column, tabs, single-column tools). Override with localStorage touch_toolbar_layout.
+    toolbarLayout: 'classic'
+  },
+
+  // -----------------------------------------------------------
+  //  TELESTRATION (drawing tools are separate toolbar panel; see index.html)
+  // -----------------------------------------------------------
+  telestration: {
+    /**
+     * Legacy: optional map for removed modular mirror buttons (data-mirror-target id → engine tool name).
+     * Main toolbar uses real `#tool-*` buttons in the Drawing panel.
+     */
+    mirrorTargetToEngine: {
+      // 'tool-circle_solid': 'draw',
+    }
   },
 
   // -----------------------------------------------------------
@@ -58,6 +74,22 @@ window.TOUCH_CONFIG = {
     // When true: once per UTC day, full page reload so Mapbox GL drops in-memory tiles (fresher imagery).
     // Set false on kiosks if the reload is disruptive; sw.js no longer caches Mapbox responses.
     dailyMapboxBasemapRefresh: true,
+
+    // Animated WebP sprite sheets for toolbar flag markers (`assets/onmap_assets/1_markers/4_Flags/*.webp`).
+    // Sheet is square; each cell is cellPx × cellPx; cols×rows frames (default 12×12 @ 192px = 2304²).
+    flagSprite: {
+      cols: 12,
+      rows: 12,
+      cellPx: 192,
+      fps: 12,
+      // When true, map flags (and styleFlagSpriteElement(..., true)) cycle the sprite sheet; when false, first frame only.
+      animateWave: false,
+      // CSS px: one source cell (cellPx×cellPx) maps to this width/height on screen before crop.
+      mapCellStep: 52,
+      // Fractions of each cell (0–1). Trim pole / empty margins so only the cloth is visible & animates.
+      // Tune per asset if the pole still shows or the flag is clipped.
+      frameCrop: { left: 0.07, top: 0.06, right: 0.07, bottom: 0.24 }
+    },
 
     // Mapbox GL vector basemap only: small Leaflet control (▲ ▼ N) to tilt / flatten / reset north.
     // Pan and zoom stay on Leaflet; pitch uses gl.easeTo (GL canvas stays non-interactive to avoid gesture fights).
@@ -380,8 +412,36 @@ window.TOUCH_CONFIG = {
     // reduce the “black screen” feel but may show a flash of the destination; 0 = no overlay (tiles still warm).
     prefetchPresetFlyVeilOpacity: 1,
 
-    // Remember last pan/zoom in localStorage and restore on refresh (key: touch_last_map_view).
-    persistLastMapView: true,
+    // Default map camera when nothing is restored from localStorage (see persistLastMapView), when creating
+    // a brand-new empty story, and when resetting to fresh base map (no preset). Switch with:
+    //   'qatar' — Qatar peninsula (default for this deployment)
+    //   'world' — low-zoom global overview
+    startupView: 'qatar',
+    // Default camera for Qatar (matches “whole peninsula + Gulf to the east”, city/road labels). Tweak here.
+    startupMapViewPresets: {
+      qatar: { lat: 25.3, lng: 51.02, zoom: 9.25 }
+      // world: { lat: 20, lng: 0, zoom: 2 }
+    },
+
+    // Qatar-only deployment: pan/zoom locked to Qatar + nearby Gulf waters; Qatar land + maritime lines from
+    // Mapbox country-boundaries (segments tagged QA/QAT). Basemap tiles still show neighbours inside the box;
+    // set enabled false for a movable world map.
+    qatarOnlyMap: {
+      enabled: true,
+      // Leaflet maxBounds [[south, west], [north, east]] — widen slightly for sea / Hawar context.
+      maxBounds: [[24.42, 50.52], [26.48, 51.98]],
+      minZoom: 7,
+      maxZoom: 18,
+      maxBoundsViscosity: 1,
+      // Stroke for the Qatar-only overlay (Scene panel border colour still applies elsewhere).
+      boundaryLineWidth: 2.2,
+      // Hide the ON AIR world overview minimap (not meaningful when the main map is already regional).
+      hideOnAirMinimap: true
+    },
+
+    // When false, every load uses startupMapViewPresets / TOUCH_getStartupMapView (same Qatar framing each time).
+    // When true, restores last pan/zoom from localStorage (touch_last_map_view).
+    persistLastMapView: false,
 
     // When true (default): panning stops at the world edge (Web Mercator limits) so you don’t see empty voids.
     // Set false for unconstrained pan (e.g. debugging).
@@ -498,8 +558,11 @@ window.TOUCH_CONFIG = {
     // When set, extra "MB DARK / MB LIGHT / MB SAT" basemap buttons appear in the
     // Map Style panel — Mapbox tiles have accurate, up-to-date political borders.
     // Leave blank ('') to use free CartoDB/ArcGIS tiles instead.
-    mapboxToken: '',  // Loaded at runtime from server via /api/mapbox-token — set MAPBOX_TOKEN in .env
-    // Optional custom Mapbox style URL used for vector basemap (CUSTOM) rendering.
+    // Qatar startup “street” basemap: use Mapbox’s official streets (readable roads, correct land/water).
+    // A broken custom Studio style (wrong fill-color / filters) can look like neon green land + Qatar same as water;
+    // fix that in Studio or paste your style id here after correcting layers.
+    mapboxQatarStyleUrl: 'mapbox://styles/mapbox/streets-v12',
+    // Optional custom Mapbox style URL used for vector basemap (CUSTOM) when startupView is 'world' or qatar URL is empty.
     // Dark/Light still use Mapbox defaults; satellite uses mapboxSatelliteStyleUrl.
     mapboxStyleUrl: 'mapbox://styles/deenadayalans/cmmrmbws6003u01sb8ok74p90',
     // Custom Mapbox style for SATELLITE (replaces default mapbox://styles/mapbox/satellite-v9).
@@ -585,10 +648,10 @@ window.TOUCH_CONFIG = {
   liveData: {
 
     // Live flight tracking via OpenSky ADS-B (fetches /api/flights/all every 60 s)
-    flights:  true,
+    flights:  false,
 
     // MarineTraffic live vessel tracking (loads an iframe when activated)
-    maritime: true,
+    maritime: false,
 
     // Nautical chart overlay (OpenSeaMap tile layer)
     nauticalChart: false
@@ -602,7 +665,11 @@ window.TOUCH_CONFIG = {
 
     // Master switch — false disables ALL news fetching, hotspot dots,
     // RSS parsing and auto-refresh. Lightest mode for the app.
-    enabled: true,
+    enabled: false,
+
+    // When false: do not mount the bottom-left LAYERS / LIVE panel or the bottom
+    // conflicts legend (#layers-panel, #map-legend). Set true to restore RSS UI.
+    showLayersPanelUi: false,
 
     // 'static'  – markers/zones only, no pulse animations (still-map / TV output mode)
     // 'live'    – full interactive mode with pulsing markers and click popups
@@ -625,8 +692,12 @@ window.TOUCH_CONFIG = {
 
     // ── Clickable headline popups ────────────────────────────
     newsPopups: {
-      enabled: true
-    }
+      enabled: false
+    },
+
+    // When RSS/classification yields no dots (offline, Live Server without /api/rss, or empty feeds),
+    // show a few Gulf demo markers so the legend and layers are visibly wired. Set false for strict prod.
+    fallbackDemoMarkers: true
 
   },
 
@@ -815,5 +886,48 @@ window.TOUCH_getEffectiveMaxScenesPerStory = function TOUCH_getEffectiveMaxScene
     }
   } catch (_) {}
   return parseInt(window.TOUCH_getClientMaxScenesPerStoryForApi(), 10) || 12;
+};
+
+/**
+ * Default map camera for cold start (no persisted view), new empty story payloads, and fresh-base-map reset.
+ * Uses TOUCH_CONFIG.map.startupView ('qatar' | 'world') and optional startupMapViewPresets overrides.
+ */
+window.TOUCH_getStartupMapView = function TOUCH_getStartupMapView() {
+  const BUILTIN = {
+    qatar: { lat: 25.3, lng: 51.02, zoom: 9.25 },
+    world: { lat: 20, lng: 0, zoom: 2 }
+  };
+  try {
+    const m = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map) || {};
+    const key = String(m.startupView || 'qatar').toLowerCase() === 'world' ? 'world' : 'qatar';
+    const custom = (m.startupMapViewPresets && m.startupMapViewPresets[key]) || {};
+    const base = BUILTIN[key] || BUILTIN.qatar;
+    const lat = Number.isFinite(Number(custom.lat)) ? Number(custom.lat) : base.lat;
+    const lng = Number.isFinite(Number(custom.lng)) ? Number(custom.lng) : base.lng;
+    let zoom = Number(custom.zoom);
+    if (!Number.isFinite(zoom)) zoom = base.zoom;
+    zoom = Math.max(2, Math.min(18, zoom));
+    return { lat, lng, zoom };
+  } catch (_) {
+    return { ...BUILTIN.qatar };
+  }
+};
+
+/**
+ * Mapbox style for “custom / BASEMAP” vector layer: mapboxQatarStyleUrl when map.startupView is 'qatar',
+ * otherwise mapboxStyleUrl. Empty qatar URL falls back to mapboxStyleUrl.
+ */
+window.TOUCH_getMapboxBasemapStyleUrl = function TOUCH_getMapboxBasemapStyleUrl() {
+  try {
+    const ch = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.countryHighlights) || {};
+    const map = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map) || {};
+    const worldMode = String(map.startupView || 'qatar').toLowerCase() === 'world';
+    const qatarUrl = typeof ch.mapboxQatarStyleUrl === 'string' ? ch.mapboxQatarStyleUrl.trim() : '';
+    const mainUrl = typeof ch.mapboxStyleUrl === 'string' ? ch.mapboxStyleUrl.trim() : '';
+    if (!worldMode && qatarUrl) return qatarUrl;
+    return mainUrl;
+  } catch (_) {
+    return '';
+  }
 };
 

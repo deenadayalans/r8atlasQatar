@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<!-- App shell: lives in pages/. Live Server /home/ → home/index.html redirects here. -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ATLAS — Home / Story Build</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/css/home.css" />
+</head>
+<body>
+  <div class="atlas-home">
+    <header class="atlas-home__top">
+      <a class="atlas-home__brand" href="/pages/home.html" aria-label="ATLAS home">
+        <img class="atlas-home__brand-moi" src="/logos/moi-primary.svg" width="141" height="41" alt="Ministry of Interior" />
+        <span class="atlas-home__brand-divider" aria-hidden="true"></span>
+        <span class="atlas-home__brand-r8-wrap">
+          <span class="atlas-home__brand-powered">Powered by</span>
+          <img class="atlas-home__brand-r8" src="/logos/r8-atlas.svg" width="121" height="32" alt="R8 ATLAS" />
+        </span>
+      </a>
+      <div class="atlas-home__user" id="atlas-home-auth">
+        <button type="button" class="atlas-home__icon-btn" aria-label="Notifications">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+        </button>
+        <div class="atlas-home__auth-guest" id="atlas-home-auth-guest">
+          <button type="button" class="atlas-home__btn-login" id="atlas-home-login-open">Log in</button>
+        </div>
+        <div class="atlas-home__auth-user" id="atlas-home-auth-user" hidden>
+          <div class="atlas-home__user-chip">
+            <span class="atlas-home__avatar" id="atlas-home-avatar" aria-hidden="true">—</span>
+            <span class="atlas-home__user-name" id="atlas-home-display-name" title="">Guest</span>
+          </div>
+          <button type="button" class="atlas-home__btn-logout" id="atlas-home-logout">Log out</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="atlas-home__tabs-wrap">
+      <nav class="atlas-home__tabs" aria-label="Primary">
+        <a class="atlas-home__tab atlas-home__tab--active" href="/pages/home.html" aria-current="page">Story Build</a>
+        <a class="atlas-home__tab" href="/basemap.html">Basemap</a>
+        <a class="atlas-home__tab" href="/pages/layer.html">Layers</a>
+        <a class="atlas-home__tab" href="/pages/settings.html">Settings</a>
+      </nav>
+      <a class="atlas-home__tabs-close" href="/basemap.html" title="Open basemap" aria-label="Open basemap">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </a>
+    </div>
+
+    <main class="atlas-home__main">
+      <div class="atlas-home__panel">
+        <div class="atlas-home__toolbar">
+          <h1>Continue Working</h1>
+          <div class="atlas-home__toolbar-right">
+            <label class="atlas-home__search">
+              <span class="atlas-home__search-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              </span>
+              <input type="search" id="atlas-home-story-search" name="story-search" placeholder="Search for a story" autocomplete="off" />
+            </label>
+            <button type="button" class="atlas-home__icon-btn" aria-label="Grid view">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 4h7v7H4V4zm9 0h7v7h-7V4zM4 13h7v7H4v-7zm9 0h7v7h-7v-7z"/></svg>
+            </button>
+            <button type="button" class="atlas-home__icon-btn" aria-label="Sort">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M8 12h8M11 18h2"/></svg>
+            </button>
+            <a class="atlas-home__btn-new" href="/basemap.html">+ New Story</a>
+          </div>
+        </div>
+
+        <div class="atlas-home__grid" id="atlas-home-story-grid" aria-live="polite"></div>
+        <p class="atlas-home__story-empty" id="atlas-home-story-empty" hidden>
+          No stories yet. Create one in <a href="/basemap.html?scene=1&amp;sceneTab=storymanager">Basemap → Story Manager</a>, or use <strong>+ New Story</strong>.
+        </p>
+        <p class="atlas-home__story-error" id="atlas-home-story-error" hidden role="alert"></p>
+
+        <div class="atlas-home__footer">
+          <span class="atlas-home__version">v.1.0.1</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Login modal (temporary demo user + optional server auth) -->
+  <div id="atlas-home-login-modal" class="atlas-home-modal" hidden aria-hidden="true">
+    <div class="atlas-home-modal__backdrop" data-atlas-home-close="1"></div>
+    <div class="atlas-home-modal__panel" role="dialog" aria-modal="true" aria-labelledby="atlas-home-login-title">
+      <h2 id="atlas-home-login-title" class="atlas-home-modal__title">Sign in</h2>
+      <p class="atlas-home-modal__hint">
+        Temporary user: <code>demo</code> · password <code>atlasdemo</code>
+        <span class="atlas-home-modal__hint-sub">Type <code>demo</code> or <code>demo@atlas.local</code>. Saves a session in this tab; use Log out to clear.</span>
+      </p>
+      <label class="atlas-home-modal__label" for="atlas-home-login-user">Username or email</label>
+      <input class="atlas-home-modal__input" id="atlas-home-login-user" type="text" name="username" autocomplete="username" placeholder="demo" />
+      <label class="atlas-home-modal__label" for="atlas-home-login-pass">Password</label>
+      <input class="atlas-home-modal__input" id="atlas-home-login-pass" type="password" name="password" autocomplete="current-password" placeholder="••••••••" />
+      <p id="atlas-home-login-msg" class="atlas-home-modal__msg" role="status"></p>
+      <div class="atlas-home-modal__actions">
+        <button type="button" class="atlas-home-modal__btn atlas-home-modal__btn--secondary" id="atlas-home-login-cancel">Cancel</button>
+        <button type="button" class="atlas-home-modal__btn" id="atlas-home-login-submit">Sign in</button>
+      </div>
+      <p class="atlas-home-modal__full-login">
+        <a href="/pages/login.html">Full sign-in page</a><span class="atlas-home-modal__full-login-hint"> — register, TOTP, or recovery</span>
+      </p>
+    </div>
+  </div>
+
+  <script>
+(function () {
+  var STORAGE = 'atlas_home_session_v1';
+  var DEMO_EMAIL = 'demo@atlas.local';
+  var DEMO_PASS = 'atlasdemo';
+  var DEMO_NAME = 'Demo User';
+
+  function $(id) { return document.getElementById(id); }
+
+  function toEmail(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return '';
+    if (s.indexOf('@') !== -1) return s.toLowerCase();
+    return s.toLowerCase() + '@atlas.local';
+  }
+
+  function initials(name, email) {
+    var n = String(name || '').trim();
+    if (n.length >= 2) return n.slice(0, 2).toUpperCase();
+    var e = String(email || '').split('@')[0] || '?';
+    return e.slice(0, 2).toUpperCase();
+  }
+
+  function readLocalSession() {
+    try {
+      var raw = sessionStorage.getItem(STORAGE);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function writeLocalSession(o) {
+    try {
+      sessionStorage.setItem(STORAGE, JSON.stringify(o));
+    } catch (e) {}
+  }
+
+  function clearLocalSession() {
+    try {
+      sessionStorage.removeItem(STORAGE);
+    } catch (e) {}
+  }
+
+  function isDemoPassword(password) {
+    return String(password || '') === DEMO_PASS;
+  }
+
+  function isDemoEmail(email) {
+    return String(email || '').toLowerCase() === DEMO_EMAIL;
+  }
+
+  function showAuthUi(state) {
+    var guest = $('atlas-home-auth-guest');
+    var user = $('atlas-home-auth-user');
+    var av = $('atlas-home-avatar');
+    var nm = $('atlas-home-display-name');
+    if (!guest || !user) return;
+    if (state && state.email) {
+      guest.hidden = true;
+      user.hidden = false;
+      if (av) av.textContent = initials(state.displayName, state.email);
+      if (nm) {
+        nm.textContent = state.displayName || state.email.split('@')[0];
+        nm.title = state.email;
+      }
+    } else {
+      guest.hidden = false;
+      user.hidden = true;
+    }
+  }
+
+  function setModal(open) {
+    var m = $('atlas-home-login-modal');
+    if (!m) return;
+    if (open) {
+      m.hidden = false;
+      m.setAttribute('aria-hidden', 'false');
+      var u = $('atlas-home-login-user');
+      if (u) setTimeout(function () { u.focus(); }, 10);
+    } else {
+      m.hidden = true;
+      m.setAttribute('aria-hidden', 'true');
+      var msg = $('atlas-home-login-msg');
+      if (msg) msg.textContent = '';
+    }
+  }
+
+  function showMsg(text, isError) {
+    var msg = $('atlas-home-login-msg');
+    if (!msg) return;
+    msg.textContent = text || '';
+    msg.classList.toggle('atlas-home-modal__msg--error', !!isError);
+  }
+
+  async function refreshAuthFromServer() {
+    try {
+      var r = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+      var j = await r.json().catch(function () { return {}; });
+      if (r.ok && j.authenticated && j.user) {
+        showAuthUi({ email: j.user.email, displayName: j.user.displayName || j.user.email });
+        clearLocalSession();
+        return true;
+      }
+    } catch (e) {}
+    var local = readLocalSession();
+    if (local && local.email) {
+      showAuthUi(local);
+      return true;
+    }
+    showAuthUi(null);
+    return false;
+  }
+
+  async function doLogout() {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch (e) {}
+    clearLocalSession();
+    showAuthUi(null);
+  }
+
+  async function doLogin() {
+    showMsg('');
+    var userEl = $('atlas-home-login-user');
+    var passEl = $('atlas-home-login-pass');
+    var password = passEl ? passEl.value : '';
+    var email = toEmail(userEl ? userEl.value : '');
+    if (!email || !password) {
+      showMsg('Enter username (or email) and password.', true);
+      return;
+    }
+
+    var demoOk = isDemoEmail(email) && isDemoPassword(password);
+
+    try {
+      var r = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email, password: password })
+      });
+      var j = await r.json().catch(function () { return {}; });
+      if (r.ok && j.ok) {
+        if (j.totpSetupRequired) {
+          showMsg('Account requires TOTP setup. Open the full Sign in page to finish.', true);
+          return;
+        }
+        setModal(false);
+        showAuthUi({ email: j.user && j.user.email, displayName: (j.user && j.user.displayName) || '' });
+        clearLocalSession();
+        return;
+      }
+      if (demoOk) {
+        writeLocalSession({ email: DEMO_EMAIL, displayName: DEMO_NAME, source: 'demo' });
+        setModal(false);
+        showAuthUi({ email: DEMO_EMAIL, displayName: DEMO_NAME });
+        return;
+      }
+      showMsg(j.error || 'Sign in failed.', true);
+    } catch (e) {
+      if (demoOk) {
+        writeLocalSession({ email: DEMO_EMAIL, displayName: DEMO_NAME, source: 'demo' });
+        setModal(false);
+        showAuthUi({ email: DEMO_EMAIL, displayName: DEMO_NAME });
+        return;
+      }
+      showMsg('Could not reach server. Check your connection or use the demo account.', true);
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    refreshAuthFromServer();
+
+    var openBtn = $('atlas-home-login-open');
+    if (openBtn) openBtn.addEventListener('click', function () { setModal(true); });
+
+    var cancel = $('atlas-home-login-cancel');
+    if (cancel) cancel.addEventListener('click', function () { setModal(false); });
+
+    var sub = $('atlas-home-login-submit');
+    if (sub) sub.addEventListener('click', function () { doLogin(); });
+
+    var modal = $('atlas-home-login-modal');
+    if (modal) {
+      modal.addEventListener('click', function (e) {
+        if (e.target && e.target.getAttribute && e.target.getAttribute('data-atlas-home-close') === '1') setModal(false);
+      });
+    }
+
+    var lo = $('atlas-home-logout');
+    if (lo) lo.addEventListener('click', function () { doLogout(); });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') setModal(false);
+    });
+
+    var pass = $('atlas-home-login-pass');
+    if (pass) {
+      pass.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') doLogin();
+      });
+    }
+
+    (function wireStoryGrid() {
+      var grid = document.getElementById('atlas-home-story-grid');
+      var emptyEl = document.getElementById('atlas-home-story-empty');
+      var errEl = document.getElementById('atlas-home-story-error');
+      var searchEl = document.getElementById('atlas-home-story-search');
+      if (!grid) return;
+      var STORAGE_KEY = 'atlas_home_selected_story_id';
+      var MEDIA_URLS = [
+        'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=800&q=70',
+        'https://images.unsplash.com/photo-1446776653964-20c1d3dea81f?auto=format&fit=crop&w=800&q=70',
+        'https://images.unsplash.com/photo-1462331940025-496dfbfc0f8f?auto=format&fit=crop&w=800&q=70'
+      ];
+
+      function showErr(msg) {
+        if (!errEl) return;
+        if (msg) {
+          errEl.textContent = msg;
+          errEl.hidden = false;
+        } else {
+          errEl.textContent = '';
+          errEl.hidden = true;
+        }
+      }
+
+      function formatStoryMeta(story) {
+        var d = story.updatedAt ? new Date(story.updatedAt) : null;
+        var dateStr =
+          d && !isNaN(d.getTime())
+            ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+            : '—';
+        var n = typeof story.sceneCount === 'number' ? story.sceneCount : 0;
+        return 'Modified ' + dateStr + ' · ' + n + ' scene' + (n === 1 ? '' : 's');
+      }
+
+      function allCards() {
+        return [].slice.call(grid.querySelectorAll('.atlas-home__card[data-story-id]'));
+      }
+
+      function applySelection(id) {
+        allCards().forEach(function (card) {
+          var sid = card.getAttribute('data-story-id');
+          var on = sid === id;
+          card.classList.toggle('atlas-home__card--selected', on);
+          card.setAttribute('aria-selected', on ? 'true' : 'false');
+          var ready = card.querySelector('[data-atlas-ready-present]');
+          var fake = card.querySelector('[data-atlas-fake-present]');
+          if (ready) ready.hidden = !on;
+          if (fake) fake.hidden = on;
+        });
+        try {
+          sessionStorage.setItem(STORAGE_KEY, id);
+        } catch (e) {}
+      }
+
+      function initialId() {
+        try {
+          var s = sessionStorage.getItem(STORAGE_KEY);
+          if (s && allCards().some(function (c) { return c.getAttribute('data-story-id') === s; })) return s;
+        } catch (e) {}
+        var first = grid.querySelector('.atlas-home__card[data-story-id]');
+        return first ? first.getAttribute('data-story-id') : '';
+      }
+
+      function applySearchFilter() {
+        var q = (searchEl && searchEl.value ? searchEl.value : '').trim().toLowerCase();
+        allCards().forEach(function (card) {
+          var nm = card.getAttribute('data-story-name') || '';
+          card.classList.toggle('atlas-home__card--filtered', !!(q && nm.indexOf(q) === -1));
+        });
+      }
+
+      function wireCardActions() {
+        grid.querySelectorAll('[data-atlas-action="dup"]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            var id = btn.getAttribute('data-story-id');
+            if (!id) return;
+            btn.disabled = true;
+            fetch('/api/story-bundles/' + encodeURIComponent(id) + '/duplicate', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: '{}'
+            })
+              .then(function (r) {
+                return r.json().then(function (j) {
+                  return { ok: r.ok, status: r.status, j: j };
+                });
+              })
+              .then(function (x) {
+                btn.disabled = false;
+                if (!x.ok) throw new Error((x.j && x.j.error) || 'Could not duplicate story');
+                showErr('');
+                return loadStories(x.j && x.j.id ? String(x.j.id) : null);
+              })
+              .catch(function (err) {
+                btn.disabled = false;
+                showErr(err.message || 'Duplicate failed');
+              });
+          });
+        });
+        grid.querySelectorAll('[data-atlas-action="del"]').forEach(function (btn) {
+          btn.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            var id = btn.getAttribute('data-story-id');
+            var label = btn.getAttribute('data-story-label') || 'this story';
+            if (!id) return;
+            if (!window.confirm('Delete "' + label + '"? This removes the story and its scenes. This cannot be undone.')) return;
+            btn.disabled = true;
+            fetch('/api/story-bundles/' + encodeURIComponent(id), {
+              method: 'DELETE',
+              credentials: 'same-origin'
+            })
+              .then(function (r) {
+                return r.json().then(function (j) {
+                  return { ok: r.ok, j: j };
+                });
+              })
+              .then(function (x) {
+                btn.disabled = false;
+                if (!x.ok) throw new Error((x.j && x.j.error) || 'Could not delete story');
+                showErr('');
+                try {
+                  if (sessionStorage.getItem(STORAGE_KEY) === id) sessionStorage.removeItem(STORAGE_KEY);
+                } catch (e2) {}
+                return loadStories(null);
+              })
+              .catch(function (err) {
+                btn.disabled = false;
+                showErr(err.message || 'Delete failed');
+              });
+          });
+        });
+      }
+
+      function renderStories(stories, selectIdAfter) {
+        grid.innerHTML = '';
+        if (!stories || !stories.length) {
+          if (emptyEl) emptyEl.hidden = false;
+          try {
+            sessionStorage.removeItem(STORAGE_KEY);
+          } catch (e) {}
+          return;
+        }
+        if (emptyEl) emptyEl.hidden = true;
+
+        stories.forEach(function (story, index) {
+          var sid = String(story.id || '');
+          var title = String(story.name || sid || 'Untitled');
+          var badgeClass = index % 2 === 0 ? 'atlas-home__card-badge' : 'atlas-home__card-badge atlas-home__card-badge--live-green';
+          var mediaUrl = MEDIA_URLS[index % MEDIA_URLS.length];
+
+          var article = document.createElement('article');
+          article.className = 'atlas-home__card';
+          article.setAttribute('data-story-id', sid);
+          article.setAttribute('data-story-name', title.toLowerCase());
+          article.setAttribute('aria-selected', 'false');
+          article.tabIndex = 0;
+          article.innerHTML =
+            '<div class="atlas-home__card-media">' +
+            '<span class="' +
+            badgeClass +
+            '">LIVE</span></div>' +
+            '<div class="atlas-home__card-body">' +
+            '<h2 class="atlas-home__card-title"></h2>' +
+            '<p class="atlas-home__card-meta"></p>' +
+            '<div class="atlas-home__card-cta">' +
+            '<div class="atlas-home__card-present-row">' +
+            '<a class="atlas-home__btn-present atlas-home__btn-present--ready" href="/basemap.html" data-atlas-ready-present>Ready to Present</a>' +
+            '<div class="atlas-home__btn-present atlas-home__btn-present--disabled" data-atlas-fake-present hidden role="presentation">Present Story</div>' +
+            '</div>' +
+            '<div class="atlas-home__card-actions">' +
+            '<a class="atlas-home__card-action" href="#">' +
+            '<svg class="atlas-home__icon-inline" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>' +
+            'Edit' +
+            '</a>' +
+            '<button type="button" data-atlas-action="dup" data-story-id="">' +
+            '<svg class="atlas-home__icon-inline" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+            'Duplicate' +
+            '</button>' +
+            '<button type="button" data-danger data-atlas-action="del" data-story-id="" data-story-label="">' +
+            '<svg class="atlas-home__icon-inline" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+            'Delete' +
+            '</button>' +
+            '</div></div></div>';
+
+          var mediaEl = article.querySelector('.atlas-home__card-media');
+          mediaEl.style.backgroundImage =
+            'linear-gradient(0deg, rgba(0,0,0,0.14), rgba(0,0,0,0.14)), url(' + JSON.stringify(mediaUrl) + ')';
+
+          article.querySelector('.atlas-home__card-title').textContent = title;
+          article.querySelector('.atlas-home__card-meta').textContent = formatStoryMeta(story);
+          var dupB = article.querySelector('[data-atlas-action="dup"]');
+          var delB = article.querySelector('[data-atlas-action="del"]');
+          dupB.setAttribute('data-story-id', sid);
+          delB.setAttribute('data-story-id', sid);
+          delB.setAttribute('data-story-label', title);
+          var editA = article.querySelector('.atlas-home__card-action');
+          var readyA = article.querySelector('[data-atlas-ready-present]');
+          if (editA) {
+            editA.href =
+              '/basemap.html?scene=1&sceneTab=storymanager&storyId=' + encodeURIComponent(sid);
+          }
+          if (readyA) {
+            readyA.href =
+              '/basemap.html?storyId=' + encodeURIComponent(sid) + '&present=1';
+          }
+          grid.appendChild(article);
+        });
+
+        var pick = selectIdAfter;
+        if (!pick || !allCards().some(function (c) { return c.getAttribute('data-story-id') === pick; })) {
+          pick = initialId();
+        }
+        if (!pick && allCards().length) pick = allCards()[0].getAttribute('data-story-id');
+        if (pick) applySelection(pick);
+        applySearchFilter();
+        wireCardActions();
+      }
+
+      function loadStories(preferSelectId) {
+        showErr('');
+        return fetch('/api/story-bundles', { credentials: 'same-origin', cache: 'no-store' })
+          .then(function (r) {
+            return r.json().then(function (data) {
+              return { ok: r.ok, data: data };
+            });
+          })
+          .then(function (x) {
+            if (!x.ok) throw new Error('Could not load stories');
+            var list = Array.isArray(x.data) ? x.data : [];
+            renderStories(list, preferSelectId);
+          })
+          .catch(function (err) {
+            showErr(err.message || 'Could not load stories');
+            grid.innerHTML = '';
+            if (emptyEl) emptyEl.hidden = true;
+          });
+      }
+
+      grid.addEventListener('click', function (e) {
+        var card = e.target.closest('.atlas-home__card[data-story-id]');
+        if (!card || !grid.contains(card)) return;
+        if (e.target.closest('.atlas-home__card-actions')) return;
+        if (e.target.closest('a[data-atlas-ready-present]')) return;
+        applySelection(card.getAttribute('data-story-id'));
+      });
+
+      grid.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        var card = e.target.closest('.atlas-home__card[data-story-id]');
+        if (!card || !grid.contains(card) || document.activeElement !== card) return;
+        e.preventDefault();
+        applySelection(card.getAttribute('data-story-id'));
+      });
+
+      if (searchEl) searchEl.addEventListener('input', applySearchFilter);
+
+      loadStories(null);
+    })();
+  });
+})();
+  </script>
+</body>
+</html>

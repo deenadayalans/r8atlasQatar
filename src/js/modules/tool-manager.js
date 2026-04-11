@@ -49,7 +49,7 @@ class UnifiedToolManager {
       if (this.telestrationTools) {
         this.telestrationTools.currentTool = 'navigate';
       }
-    } else if (['draw', 'arrow', 'region', 'ruler', 'polyregion', 'patharrow'].includes(tool)) {
+    } else if (['draw', 'arrow', 'region', 'ruler', 'polyregion', 'patharrow', 'circle_solid', 'circle_hollow', 'square', 'square_hollow'].includes(tool)) {
       // Telestration tools - disable map interaction
       this.mapCore.disableMapInteraction();
       

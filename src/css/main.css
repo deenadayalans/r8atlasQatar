@@ -256,6 +256,21 @@ html.scene-panel-open:-webkit-full-screen #map {
   animation-play-state: paused !important;
 }
 
+/* WebP sprite flags: global `.leaflet-marker-icon { filter: drop-shadow(...) }` can prevent
+   background-image + animation from painting reliably in WebKit; shadow comes from inner box-shadow. */
+#map .leaflet-marker-pane .touch-onmap-flag-marker.leaflet-marker-icon {
+  filter: none !important;
+  backface-visibility: visible !important;
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+
+#map .leaflet-marker-pane .touch-onmap-flag-marker .touch-map-marker-onmap-flag {
+  background-color: transparent !important;
+}
+
 /* ===== LEAFLET CUSTOMIZATIONS ===== */
 /* Hide default Leaflet controls — app uses custom toolbar (zoom, etc.).
    Exception: Mapbox vector tilt UI (.touch-vector-tilt-control) is a Leaflet control and must stay visible. */
@@ -899,6 +914,126 @@ html.scene-panel-open .onair-minimap-wrap {
 /* Stay visible above fullscreen map */
 .fullscreen-mode .onair-minimap-wrap {
   z-index:        100005;
+}
+
+/* Story Build home: story hint + Live + power — viewport bottom-right */
+.presentation-exit-bar {
+  position:       fixed;
+  right:          0;
+  bottom:         0;
+  /* Above #broadcast-toolbar (2000) and modular glass cards; below custom fullscreen chrome */
+  z-index:        100050;
+  display:        flex;
+  flex-direction: column;
+  align-items:    flex-end;
+  gap:            6px;
+  margin:         0;
+  padding:        10px max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) 14px;
+  background:     transparent;
+  border:         none;
+  box-shadow:     none;
+  pointer-events: none;
+  box-sizing:     border-box;
+}
+.presentation-exit-bar > * {
+  pointer-events: auto;
+}
+.presentation-exit-bar[hidden] {
+  display:        none !important;
+}
+.presentation-exit-bar__story-wrap {
+  max-width:      min(260px, 60vw);
+  text-align:     right;
+}
+.presentation-exit-bar__story {
+  font-size:      11px;
+  font-weight:    700;
+  letter-spacing: 0.02em;
+  color:          rgba(15, 23, 42, 0.88);
+  line-height:    1.3;
+  display:        block;
+  overflow:       hidden;
+  text-overflow:  ellipsis;
+  white-space:    nowrap;
+  text-shadow:
+    0 0 8px rgba(255, 255, 255, 0.95),
+    0 1px 0 rgba(255, 255, 255, 0.8);
+}
+.presentation-exit-bar__row {
+  display:        flex;
+  align-items:    center;
+  gap:            10px;
+  padding:        8px 8px 8px 14px;
+  border-radius:  999px;
+  background:     rgba(255, 255, 255, 0.97);
+  box-shadow:     0 2px 14px rgba(0, 0, 0, 0.18);
+  border:         1px solid rgba(15, 23, 42, 0.12);
+  box-sizing:     border-box;
+}
+.presentation-exit-bar__live {
+  font-size:      13px;
+  font-weight:    600;
+  color:          #0f172a;
+  display:        inline-flex;
+  align-items:    center;
+  gap:            6px;
+  user-select:    none;
+}
+.presentation-exit-bar__dot {
+  width:          8px;
+  height:         8px;
+  border-radius:  50%;
+  background:     #22c55e;
+  box-shadow:     0 0 0 2px rgba(34, 197, 94, 0.35);
+}
+.presentation-exit-bar__power {
+  flex-shrink:    0;
+  width:          40px;
+  height:         40px;
+  border-radius:  50%;
+  border:         none;
+  background:     #dc2626;
+  color:          #fff;
+  display:        flex;
+  align-items:    center;
+  justify-content: center;
+  cursor:         pointer;
+  padding:        0;
+  transition:     background-color 0.15s ease;
+}
+.presentation-exit-bar__power:hover {
+  background:     #b91c1c;
+}
+.presentation-exit-bar__power:focus-visible {
+  outline:        2px solid #111;
+  outline-offset: 2px;
+}
+html.scene-panel-open .presentation-exit-bar {
+  right:          var(--scene-panel-width);
+}
+/* Locator above Live bar (taller corner padding); default top-right unchanged */
+body.touch-presentation-from-home .onair-minimap-wrap {
+  top:            auto;
+  bottom:         calc(84px + env(safe-area-inset-bottom, 0px));
+  left:           auto;
+}
+html.scene-panel-open body.touch-presentation-from-home .onair-minimap-wrap {
+  right:          calc(var(--scene-panel-width) + 12px);
+}
+.fullscreen-mode .presentation-exit-bar {
+  z-index:        100050;
+}
+html:fullscreen .presentation-exit-bar,
+html:-webkit-full-screen .presentation-exit-bar {
+  z-index:        100050 !important;
+}
+
+/* Modular: SCENES quick-strip only when entering from Story Build → Ready to Present */
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell {
+  display:        none !important;
+}
+html.touch-toolbar-layout-modular body.touch-presentation-from-home .toolbar-modular-scenes-cell {
+  display:        block !important;
 }
 
 .fullscreen-icon {

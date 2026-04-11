@@ -165,7 +165,7 @@ class ButtonManager {
     // Get selector based on category for regular buttons
     const selectors = {
       'location': '.location-btn',
-      'marker': '[id^="marker-"]',
+      'marker': '[id^="marker-"], [id^="map-svg-"]',
       'tool': '[id^="tool-"]', 
       'animation': '[id^="anim-"]',
       'media': '.media-btn',

@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <base href="/" />
+  <!-- touch-boot-signup-placeholder -->
+  <script>
+    (function () {
+      var b = window.__TOUCH_SIGNUP_DISABLED_BOOT;
+      if (b === true || b === 1 || b === '1') {
+        document.documentElement.classList.add('touch-signup-disabled');
+      }
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign in · ATLAS</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&display=swap');
+
+    * { box-sizing: border-box; }
+    body { font-family: 'Montserrat', Arial, sans-serif; margin: 0; color: #111; min-height: 100vh; overflow: hidden; }
+    .bg-map {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      filter: grayscale(0.25) contrast(0.9);
+    }
+    .overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 520px;
+      background: #fff;
+      border: 2px solid #111;
+      border-radius: 0;
+      padding: 20px;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.38);
+      max-height: calc(100vh - 40px);
+      overflow: auto;
+    }
+    .account-title-row { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; }
+    .account-title-row h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 0.02em; }
+    .account-brand-bug { display: block; width: 40px; height: 40px; flex-shrink: 0; object-fit: contain; }
+    h1 { margin: 0 0 8px; font-size: 24px; font-weight: 800; letter-spacing: 0.02em; }
+    h2 { margin: 0 0 10px; font-size: 19px; font-weight: 700; }
+    p { margin: 0 0 10px; font-size: 13px; color: #333; }
+    label { display: block; margin: 12px 0 6px; font-size: 13px; font-weight: 600; }
+    input {
+      width: 100%;
+      padding: 10px;
+      border: 2px solid #111;
+      border-radius: 0;
+      font-size: 14px;
+      font-family: 'Montserrat', Arial, sans-serif;
+      background: #fff;
+      color: #111;
+    }
+    button {
+      margin-top: 12px;
+      width: 100%;
+      padding: 10px;
+      border: 2px solid #111;
+      background: #111;
+      color: #fff;
+      border-radius: 0;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      font-family: 'Montserrat', Arial, sans-serif;
+    }
+    button.secondary { background: #fff; color: #111; }
+    button:hover { filter: none; background: #000; color: #fff; }
+    button.secondary:hover { background: #f2f2f2; color: #111; }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    .hidden { display: none !important; }
+    .msg { margin-top: 12px; min-height: 18px; font-size: 12px; color: #a31616; font-weight: 600; }
+    .msg.ok { color: #0f7b42; }
+    .box {
+      margin-top: 10px;
+      padding: 10px;
+      border: 2px solid #111;
+      background: #fff;
+      border-radius: 0;
+      font-size: 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.45;
+    }
+    .top-link { margin-top: 12px; display: inline-block; }
+    .nav { display: flex; gap: 8px; margin: 12px 0; }
+    .nav button { margin-top: 0; }
+    .view { border-top: 2px solid #111; padding-top: 14px; margin-top: 10px; }
+    #totp-qr { image-rendering: pixelated; }
+    body.embed-mode { overflow: auto; background: #fff; min-height: auto; }
+    body.embed-mode .overlay {
+      position: static;
+      inset: auto;
+      background: transparent;
+      display: block;
+      padding: 0;
+    }
+    body.embed-mode .wrap {
+      max-width: none;
+      width: 100%;
+      border: 0;
+      box-shadow: none;
+      max-height: none;
+      overflow: visible;
+      padding: 12px 14px 14px;
+    }
+    body.embed-mode #back-to-map-link { display: none !important; }
+    body.embed-mode h1 { font-size: 20px; margin-bottom: 4px; }
+    body.embed-mode #mode-hint { font-size: 12px; margin-bottom: 8px; color: #444; }
+    .totp-box { border: 2px solid #111; padding: 12px; margin-top: 10px; background: #fff; }
+    .totp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    .totp-head-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+    .btn-mini { width: auto; margin: 0; padding: 6px 10px; font-size: 11px; line-height: 1; }
+    .qr-wrap { display: flex; justify-content: center; }
+    .secret-label { margin-top: 10px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+    .secret-text { margin-top: 6px; border: 2px solid #111; padding: 8px; font-size: 12px; word-break: break-all; }
+    .inline-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+    .recovery-only .totp-box,
+    .recovery-only label[for="totp-confirm-code"],
+    .recovery-only #totp-confirm-code,
+    .recovery-only #btn-totp-confirm {
+      display: none !important;
+    }
+    html.touch-signup-disabled #tab-register {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <script>
+    (function () {
+      try {
+        if (new URLSearchParams(window.location.search || '').get('embed') === '1') {
+          document.body.classList.add('embed-mode');
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <div class="overlay">
+  <div class="wrap">
+    <div class="account-title-row">
+      <img src="AJ_Bug.svg" alt="" class="account-brand-bug" width="40" height="40" />
+      <h1>Sign in</h1>
+    </div>
+    <p id="mode-hint">Log in or create an account to sync presets and stories.</p>
+    <div id="nav-signed-out" class="nav">
+      <button type="button" id="tab-login">Login</button>
+      <button type="button" id="tab-register" class="secondary">Register</button>
+    </div>
+    <div id="nav-signed-in" class="nav hidden">
+      <button type="button" id="tab-change-password">Change password</button>
+      <button type="button" id="tab-totp-reset" class="secondary">TOTP reset setup</button>
+      <button type="button" id="btn-logout" class="secondary">Logout</button>
+    </div>
+
+    <div id="panel-login" class="view">
+      <h2>Login</h2>
+      <label for="login-email">Email</label>
+      <input id="login-email" type="email" autocomplete="username" />
+      <label for="login-pass">Password</label>
+      <input id="login-pass" type="password" autocomplete="current-password" />
+      <div id="login-totp-wrap" class="hidden">
+        <label for="login-totp">OTP code</label>
+        <input id="login-totp" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" />
+      </div>
+      <button type="button" id="btn-login">Login</button>
+    </div>
+
+    <div id="panel-register" class="view hidden">
+      <h2>Register</h2>
+      <label for="reg-email">Email</label>
+      <input id="reg-email" type="email" autocomplete="username" />
+      <label for="reg-name">Display name (optional)</label>
+      <input id="reg-name" type="text" autocomplete="nickname" />
+      <label for="reg-pass">Password</label>
+      <input id="reg-pass" type="password" autocomplete="new-password" />
+      <button type="button" id="btn-register">Create account</button>
+    </div>
+
+    <div id="panel-change-password" class="view hidden">
+      <h2 id="security-panel">Change Password</h2>
+      <label for="current-pass">Current password</label>
+      <input id="current-pass" type="password" autocomplete="current-password" />
+      <label for="new-pass">New password</label>
+      <input id="new-pass" type="password" autocomplete="new-password" />
+      <label for="new-pass-confirm">Confirm new password</label>
+      <input id="new-pass-confirm" type="password" autocomplete="new-password" />
+      <p id="change-pass-match-msg" class="hidden" style="margin-top:8px;margin-bottom:0;color:#a31616;font-size:12px;font-weight:600;">Passwords do not match.</p>
+      <div id="change-totp-wrap" class="hidden">
+        <label for="change-totp">OTP code</label>
+        <input id="change-totp" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" />
+      </div>
+      <button type="button" id="btn-change-password">Change password</button>
+    </div>
+
+    <div id="panel-totp-reset" class="view hidden">
+      <h2 id="settings">TOTP For Reset</h2>
+      <p>Scan this QR now. This is required for password reset workflows.</p>
+      <div class="totp-box">
+        <div class="totp-head">
+          <span class="totp-head-title">Authenticator QR</span>
+          <button type="button" id="btn-totp-refresh" class="secondary btn-mini" title="Generate a new QR and secret">Refresh</button>
+        </div>
+        <div class="qr-wrap">
+          <img id="totp-qr" class="hidden" alt="TOTP QR code" style="border:1px solid #cfd7e3;max-width:220px;" />
+        </div>
+        <div class="secret-label">Manual entry secret</div>
+        <div id="totp-manual-secret" class="secret-text">Loading...</div>
+        <div class="inline-actions">
+          <button type="button" id="btn-copy-secret" class="secondary btn-mini">Copy secret</button>
+        </div>
+      </div>
+      <label for="totp-confirm-code">Confirm OTP code</label>
+      <input id="totp-confirm-code" type="text" inputmode="numeric" placeholder="123456" />
+      <button type="button" id="btn-totp-confirm">Confirm TOTP setup</button>
+      <div id="recovery-codes-box" class="box hidden"></div>
+      <div id="recovery-actions" class="inline-actions hidden">
+        <button type="button" id="btn-copy-recovery" class="secondary btn-mini">Copy recovery codes</button>
+      </div>
+      <button type="button" id="btn-continue-after-recovery" class="hidden">I saved my recovery codes - Continue to map</button>
+    </div>
+
+    <div id="msg" class="msg"></div>
+    <a id="back-to-map-link" class="top-link" href="/pages/home.html">Back to home</a>
+  </div>
+  </div>
+
+  <script>
+    (function () {
+      if (document.body.classList.contains('embed-mode')) return;
+      var overlay = document.querySelector('.overlay');
+      if (!overlay || document.querySelector('.bg-map')) return;
+      var fr = document.createElement('iframe');
+      fr.className = 'bg-map';
+      fr.src = '/basemap.html?account_bg=1';
+      fr.setAttribute('title', 'Map background');
+      fr.setAttribute('aria-hidden', 'true');
+      fr.setAttribute('credentialless', '');
+      document.body.insertBefore(fr, overlay);
+    })();
+
+    const msg = document.getElementById('msg');
+    const creds = { credentials: 'same-origin' };
+    let authState = { requiredDuringLogin: false, mustSetupTotp: false, hasTotp: false };
+    const requestedHash = String((window.location.hash || '').replace(/^#/, '')).toLowerCase();
+
+    function show(text, ok) {
+      msg.textContent = text || '';
+      msg.className = 'msg' + (ok ? ' ok' : '');
+    }
+    function setSignedOutTab(tab) {
+      if (window.__touchSignupDisabled && tab === 'register') tab = 'login';
+      const isLogin = tab === 'login';
+      document.getElementById('panel-login').classList.toggle('hidden', !isLogin);
+      document.getElementById('panel-register').classList.toggle('hidden', isLogin);
+      document.getElementById('panel-change-password').classList.add('hidden');
+      document.getElementById('panel-totp-reset').classList.add('hidden');
+      document.getElementById('tab-login').classList.toggle('secondary', !isLogin);
+      document.getElementById('tab-register').classList.toggle('secondary', isLogin);
+    }
+    function setSignedInTab(tab) {
+      if (authState.mustSetupTotp) tab = 'totp';
+      const isChange = tab === 'change';
+      document.getElementById('panel-login').classList.add('hidden');
+      document.getElementById('panel-register').classList.add('hidden');
+      document.getElementById('panel-change-password').classList.toggle('hidden', !isChange);
+      document.getElementById('panel-totp-reset').classList.toggle('hidden', isChange);
+      document.getElementById('tab-change-password').classList.toggle('secondary', !isChange);
+      document.getElementById('tab-totp-reset').classList.toggle('secondary', isChange);
+    }
+    function enterPendingTotpSetup(email, enrollment) {
+      authState.mustSetupTotp = true;
+      document.getElementById('nav-signed-out').classList.add('hidden');
+      document.getElementById('nav-signed-in').classList.remove('hidden');
+      document.getElementById('tab-change-password').classList.add('hidden');
+      document.getElementById('tab-totp-reset').classList.remove('hidden');
+      document.getElementById('back-to-map-link').classList.add('hidden');
+      setSignedInTab('totp');
+      if (enrollment) showTotpEnrollment(enrollment);
+      show('Complete TOTP setup to finish sign-in for ' + String(email || 'this account') + '.', true);
+    }
+    function updateChangePasswordUiState() {
+      const newPass = String(document.getElementById('new-pass').value || '');
+      const confirmPass = String(document.getElementById('new-pass-confirm').value || '');
+      const hasBoth = !!newPass && !!confirmPass;
+      const matched = hasBoth && newPass === confirmPass;
+      const msgEl = document.getElementById('change-pass-match-msg');
+      msgEl.classList.toggle('hidden', !hasBoth || matched);
+      const needOtp = authState.hasTotp && matched;
+      document.getElementById('change-totp-wrap').classList.toggle('hidden', !needOtp);
+    }
+    async function fetchEnrollment() {
+      const r = await fetch('/api/auth/totp/setup/start', { method: 'POST', ...creds });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Failed to create TOTP enrollment');
+      return j;
+    }
+    function setRecoveryOnlyMode(enabled) {
+      const panel = document.getElementById('panel-totp-reset');
+      if (!panel) return;
+      panel.classList.toggle('recovery-only', !!enabled);
+    }
+    function showTotpEnrollment(enrollment) {
+      if (!enrollment) return;
+      const qr = document.getElementById('totp-qr');
+      const secretEl = document.getElementById('totp-manual-secret');
+      secretEl.textContent = String(enrollment.secret || '');
+      if (enrollment.qrCodeUrl) {
+        qr.src = enrollment.qrCodeUrl;
+        qr.classList.remove('hidden');
+      }
+    }
+    async function ensureTotpEnrollmentVisible(existing) {
+      if (existing && existing.secret) {
+        showTotpEnrollment(existing);
+        return;
+      }
+      try {
+        const j = await fetchEnrollment();
+        showTotpEnrollment(j);
+      } catch (e) {
+        show(e && e.message ? e.message : 'Could not load TOTP setup');
+      }
+    }
+
+    function postEmbedHeightToParent() {
+      try {
+        if (!document.body.classList.contains('embed-mode') || window.parent === window) return;
+        const wrap = document.querySelector('.overlay .wrap');
+        if (!wrap) return;
+        const h = Math.ceil(wrap.getBoundingClientRect().height);
+        window.parent.postMessage({ type: 'touch-account-embed-h', h: h }, window.location.origin);
+      } catch (_) {}
+    }
+
+    async function refreshMe() {
+      const r = await fetch('/api/auth/me', creds);
+      const j = await r.json().catch(() => ({}));
+      window.__touchSignupDisabled = !!j.signupDisabled;
+      const tabRegisterEl = document.getElementById('tab-register');
+      if (tabRegisterEl) tabRegisterEl.classList.toggle('hidden', window.__touchSignupDisabled);
+      if (j.storiesUseDatabase === false) {
+        document.getElementById('mode-hint').textContent = 'Database auth is disabled on this server.';
+        postEmbedHeightToParent();
+        return;
+      }
+      authState.requiredDuringLogin = !!(j.auth && j.auth.totpRequiredDuringLogin);
+      authState.hasTotp = !!(j.auth && j.auth.totpConfigured);
+      const setupRequired = !!(j.auth && j.auth.totpSetupRequired);
+      document.getElementById('login-totp-wrap').classList.toggle('hidden', !authState.requiredDuringLogin);
+      if (j.authenticated && j.user) {
+        if (!document.body.classList.contains('embed-mode')) {
+          window.location.replace('/settings.html');
+          return;
+        }
+        authState.mustSetupTotp = false;
+        document.getElementById('nav-signed-out').classList.add('hidden');
+        document.getElementById('nav-signed-in').classList.remove('hidden');
+        document.getElementById('tab-change-password').classList.remove('hidden');
+        document.getElementById('tab-totp-reset').classList.add('hidden');
+        document.getElementById('back-to-map-link').classList.remove('hidden');
+        show('Signed in as ' + j.user.email, true);
+        setSignedInTab('change');
+      } else {
+        authState.mustSetupTotp = false;
+        document.getElementById('nav-signed-out').classList.remove('hidden');
+        document.getElementById('nav-signed-in').classList.add('hidden');
+        document.getElementById('tab-totp-reset').classList.add('hidden');
+        document.getElementById('back-to-map-link').classList.remove('hidden');
+        setSignedOutTab('login');
+        if (requestedHash === 'register' && !window.__touchSignupDisabled) {
+          setSignedOutTab('register');
+        }
+        if (requestedHash === 'totp') {
+          show('Log in first, then complete TOTP setup.', true);
+        }
+      }
+      updateChangePasswordUiState();
+      postEmbedHeightToParent();
+    }
+
+    document.getElementById('tab-login').addEventListener('click', () => setSignedOutTab('login'));
+    document.getElementById('tab-register').addEventListener('click', () => {
+      if (window.__touchSignupDisabled) return;
+      setSignedOutTab('register');
+    });
+    document.getElementById('tab-change-password').addEventListener('click', () => setSignedInTab('change'));
+    document.getElementById('tab-totp-reset').addEventListener('click', () => setSignedInTab('totp'));
+
+    document.getElementById('btn-login').addEventListener('click', async () => {
+      show('');
+      const email = document.getElementById('login-email').value.trim();
+      const password = document.getElementById('login-pass').value;
+      const totpCode = document.getElementById('login-totp').value.trim();
+      const payload = authState.requiredDuringLogin ? { email, password, totpCode } : { email, password };
+      const r = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        ...creds
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return show(j.error || 'Login failed');
+      if (j.totpSetupRequired) {
+        enterPendingTotpSetup(email, j.totpEnrollment || null);
+        if (!j.totpEnrollment) ensureTotpEnrollmentVisible(null);
+        return;
+      }
+      window.location.href = '/pages/home.html';
+    });
+
+    document.getElementById('btn-register').addEventListener('click', async () => {
+      if (window.__touchSignupDisabled) {
+        return show('Registration is disabled on this server.');
+      }
+      show('');
+      const email = document.getElementById('reg-email').value.trim();
+      const displayName = document.getElementById('reg-name').value.trim() || null;
+      const password = document.getElementById('reg-pass').value;
+      const r = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, displayName }),
+        ...creds
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return show(j.error || 'Registration failed');
+      enterPendingTotpSetup(email, j.totpEnrollment || null);
+      if (!j.totpEnrollment) ensureTotpEnrollmentVisible(null);
+    });
+
+    document.getElementById('btn-change-password').addEventListener('click', async () => {
+      const currentPassword = document.getElementById('current-pass').value;
+      const newPassword = document.getElementById('new-pass').value;
+      const confirmPassword = document.getElementById('new-pass-confirm').value;
+      const totpCode = document.getElementById('change-totp').value.trim();
+      if (!newPassword || !confirmPassword || newPassword !== confirmPassword) {
+        updateChangePasswordUiState();
+        return show('New password and confirm password must match.');
+      }
+      if (authState.hasTotp && !totpCode) {
+        return show('OTP code is required to change password.');
+      }
+      const r = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword, totpCode }),
+        ...creds
+      });
+      const j = await r.json().catch(() => ({}));
+      show(r.ok ? 'Password changed.' : (j.error || 'Password change failed'), r.ok);
+    });
+
+    ['new-pass', 'new-pass-confirm'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('input', updateChangePasswordUiState);
+    });
+
+    document.getElementById('btn-totp-refresh').addEventListener('click', async () => {
+      try {
+        const j = await fetchEnrollment();
+        showTotpEnrollment(j);
+        show('QR and secret refreshed.', true);
+      } catch (e) {
+        show(e && e.message ? e.message : 'TOTP refresh failed');
+      }
+    });
+
+    document.getElementById('btn-totp-confirm').addEventListener('click', async () => {
+      const totpCode = document.getElementById('totp-confirm-code').value.trim();
+      const r = await fetch('/api/auth/totp/setup/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ totpCode }),
+        ...creds
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return show(j.error || 'TOTP confirmation failed');
+      const out = document.getElementById('recovery-codes-box');
+      const actions = document.getElementById('recovery-actions');
+      const cont = document.getElementById('btn-continue-after-recovery');
+      out.classList.remove('hidden');
+      actions.classList.remove('hidden');
+      cont.classList.remove('hidden');
+      out.textContent = 'Recovery codes:\n' + (Array.isArray(j.recoveryCodes) ? j.recoveryCodes.join('\n') : '');
+      show('TOTP setup complete. Save these recovery codes before continuing.', true);
+      authState.mustSetupTotp = false;
+      setRecoveryOnlyMode(true);
+    });
+
+    document.getElementById('btn-copy-secret').addEventListener('click', async () => {
+      const secret = String(document.getElementById('totp-manual-secret').textContent || '').trim();
+      if (!secret || secret === 'Loading...') return show('No secret to copy yet.');
+      try {
+        await navigator.clipboard.writeText(secret);
+        show('Secret copied.', true);
+      } catch (_) {
+        show('Copy failed. Please copy manually.');
+      }
+    });
+
+    document.getElementById('btn-copy-recovery').addEventListener('click', async () => {
+      const raw = String(document.getElementById('recovery-codes-box').textContent || '');
+      const lines = raw.split('\n').map(s => s.trim()).filter(Boolean);
+      const codes = lines.filter(s => s !== 'Recovery codes:');
+      if (!codes.length) return show('No recovery codes to copy yet.');
+      try {
+        await navigator.clipboard.writeText(codes.join('\n'));
+        show('Recovery codes copied.', true);
+      } catch (_) {
+        show('Copy failed. Please copy manually.');
+      }
+    });
+
+    document.getElementById('btn-continue-after-recovery').addEventListener('click', () => {
+      window.location.href = '/pages/home.html';
+    });
+
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+      await fetch('/api/auth/logout', { method: 'POST', ...creds });
+      show('Logged out.', true);
+      refreshMe();
+    });
+
+    setRecoveryOnlyMode(false);
+    if (document.body.classList.contains('embed-mode')) {
+      const embedWrap = document.querySelector('.overlay .wrap');
+      if (embedWrap && typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => postEmbedHeightToParent());
+        ro.observe(embedWrap);
+      }
+    }
+    refreshMe();
+  </script>
+</body>
+</html>

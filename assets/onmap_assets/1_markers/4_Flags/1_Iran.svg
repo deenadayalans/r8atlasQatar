@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 32" width="60" height="32" aria-hidden="true">
+  <title>Iran</title>
+  <rect width="60" height="10.67" y="0" fill="#239F40"/>
+  <rect width="60" height="10.67" y="10.67" fill="#fff"/>
+  <rect width="60" height="10.66" y="21.34" fill="#DA0000"/>
+  <!-- simplified emblem: stylized tulip / Allah motif as centered shapes -->
+  <g transform="translate(30 16)" fill="#DA0000">
+    <ellipse cx="0" cy="0" rx="5" ry="6.5" fill="#239F40" opacity="0.95"/>
+    <path d="M0-7.5c-2.2 2.8-3.5 5.2-3.5 7.5s1.3 4.7 3.5 7.5c2.2-2.8 3.5-5.2 3.5-7.5S2.2-4.7 0-7.5z" fill="#fff"/>
+    <path d="M0-5.5c-1.4 1.8-2.2 3.4-2.2 5.5s0.8 3.7 2.2 5.5c1.4-1.8 2.2-3.4 2.2-5.5S1.4-3.7 0-5.5z" fill="#DA0000"/>
+  </g>
+</svg>

@@ -25,12 +25,28 @@ class TelestrationTools {
     this.currentRulerLabel = null;
     this.currentRulerStartMarker = null;
     this.currentRulerEndMarker = null;
+    this.squareStart = null;
+    this.currentSquare = null;
     /** Preview arrow head while drawing patharrow */
     this.pathArrowHeadMarker = null;
 
     // Stroke-based telestration tools (shared move handlers)
     this._strokeTools = () => ['draw', 'polyregion', 'patharrow'];
-    this._telestrationDrawTools = () => ['draw', 'arrow', 'region', 'ruler', 'polyregion', 'patharrow'];
+    this._regionLikeTools = () => ['region', 'circle_solid', 'circle_hollow'];
+    this._squareTools = () => ['square', 'square_hollow'];
+    this._telestrationDrawTools = () => [
+      'draw', 'arrow', 'region', 'ruler', 'polyregion', 'patharrow',
+      'circle_solid', 'circle_hollow', 'square', 'square_hollow'
+    ];
+
+    /** True when currentTool is a geometry telestration mode (short names: draw, circle_solid, …). Never marker/anim SVG placement. */
+    this._usesTelestrationDrawingEngine = () => {
+      const t = this.currentTool;
+      if (!t || typeof t !== 'string') return false;
+      if (t.startsWith('marker-') || t.startsWith('anim-')) return false;
+      if (t === 'navigate') return false;
+      return this._telestrationDrawTools().includes(t);
+    };
     
     // Marker touch tracking
     this.markerTouchStart = null;
@@ -39,16 +55,19 @@ class TelestrationTools {
     this._onDrawMoveBound = this.onDrawMove.bind(this);
     this._onArrowMoveBound = this.onArrowMove.bind(this);
     this._onRegionMoveBound = this.onRegionMove.bind(this);
+    this._onSquareMoveBound = this.onSquareMove.bind(this);
     this._onRulerMoveBound = this.onRulerMove.bind(this);
     this._onDrawTouchMoveBound = this.onDrawTouchMove.bind(this);
     this._onArrowTouchMoveBound = this.onArrowTouchMove.bind(this);
     this._onRegionTouchMoveBound = this.onRegionTouchMove.bind(this);
+    this._onSquareTouchMoveBound = this.onSquareTouchMove.bind(this);
     this._onRulerTouchMoveBound = this.onRulerTouchMove.bind(this);
     
     // Performance throttling - adaptive based on zoom level
     this.lastDrawTime = 0;
     this.lastArrowTime = 0;
     this.lastRegionTime = 0;
+    this.lastSquareTime = 0;
     this.lastRulerTime = 0;
     
     // Dynamic throttling based on zoom level
@@ -111,10 +130,87 @@ class TelestrationTools {
     window.logger && window.logger.log('telestration', '🖊️ Telestration touch events set up on map container');
   }
 
+  /** Map click / touch placement: right-column `map-svg-*` + `marker-*` + `anim-*` + legacy short marker names only — not telestration `tool-*`. */
+  isToolbarSvgPlacementTool(t) {
+    if (!t || typeof t !== 'string') return false;
+    if (t === 'navigate' || t === 'tool-navigate') return false;
+    if (t === 'undo-last' || t === 'clear-all') return false;
+    /* Zoom / undo / clear slots — wired in app.js, not placement. */
+    if (t === 'map-svg-01' || t === 'map-svg-22' || t === 'map-svg-11' || t === 'map-svg-12') return false;
+    if (t.startsWith('map-svg-')) return true;
+    if (t.startsWith('marker-') || t.startsWith('anim-')) return true;
+    return ['pin', 'radar', 'radar_green', 'radar_red', 'explosion', 'flag', 'soldier'].includes(t);
+  }
+
+  getToolbarButtonIdForTool(t) {
+    if (!t || typeof t !== 'string') return null;
+    if (t === 'navigate') return 'tool-navigate';
+    if (/^map-svg-\d{2}$/.test(t)) return t;
+    if (t.startsWith('marker-') || t.startsWith('tool-') || t.startsWith('anim-')) return t;
+    const markerShort = ['pin', 'radar', 'explosion', 'flag', 'soldier'];
+    if (markerShort.includes(t)) return `marker-${t}`;
+    return `tool-${t}`;
+  }
+
+  placeToolbarMarkerAtLatLng(latlng, opts) {
+    const ms = window.app && window.app.getMarkerSystem();
+    if (!ms || !latlng || isNaN(latlng.lat) || isNaN(latlng.lng)) return;
+    const ct = this.currentTool;
+    if (!this.isToolbarSvgPlacementTool(ct)) return;
+    if (typeof ct === 'string' && ct.startsWith('map-svg-')) {
+      const useFlagArt =
+        (typeof window.TOUCH_isFlagPickerMapSvgTool === 'function' && window.TOUCH_isFlagPickerMapSvgTool(ct)) ||
+        ct === ((typeof window !== 'undefined' && window.TOUCH_FLAG_MAP_SVG_SLOT) || 'map-svg-20');
+      if (useFlagArt) {
+        ms.placeMarker((window.app && window.app.currentFlagType) || 'flag_iran', latlng, opts);
+        return;
+      }
+      ms.placeToolbarIconMarker(ct, latlng, opts);
+      return;
+    }
+    if (ct === 'marker-radar') {
+      ms.placeMarker((window.app && window.app.currentRadarType) || 'radar_green', latlng, opts);
+      return;
+    }
+    if (ct === 'marker-flag') {
+      ms.placeMarker((window.app && window.app.currentFlagType) || 'flag_iran', latlng, opts);
+      return;
+    }
+    if (ct.startsWith('marker-')) {
+      ms.placeMarker(ct.slice('marker-'.length), latlng, opts);
+      return;
+    }
+    if (['pin', 'explosion', 'soldier'].includes(ct)) {
+      ms.placeMarker(ct, latlng, opts);
+      return;
+    }
+    if (ct === 'flag') {
+      ms.placeMarker((window.app && window.app.currentFlagType) || 'flag_iran', latlng, opts);
+      return;
+    }
+    if (ct === 'radar') {
+      ms.placeMarker((window.app && window.app.currentRadarType) || 'radar_green', latlng, opts);
+      return;
+    }
+    if (ct === 'radar_green' || ct === 'radar_red') {
+      ms.placeMarker(ct, latlng, opts);
+      return;
+    }
+    if (ct.startsWith('anim-')) {
+      ms.placeToolbarIconMarker(ct, latlng, opts);
+    }
+  }
+
   async onMapClick(e) {
-    // CRITICAL: Don't interfere if animation system is active
-    if (window.app && window.app.animationSystem && window.app.animationSystem.currentAnimationType) {
-      return; // Let animation system handle it
+    const animSys = window.app && window.app.animationSystem;
+    if (animSys && animSys.currentAnimationType) {
+      // Path-animation mode blocks map clicks — unless user picked a marker placement tool (stale type / missed deactivate).
+      if (!this.isToolbarSvgPlacementTool(this.currentTool)) {
+        return;
+      }
+      try {
+        animSys.deactivate();
+      } catch (_) {}
     }
     
     // CRITICAL: Don't interfere with marker interactions
@@ -129,35 +225,17 @@ class TelestrationTools {
       }
     }
     
-    // Simple direct tool check like original HTML
     const currentTool = this.currentTool;
-    
-    // Check if it's a marker tool first (simplified check)
-    const markerTypes = ['pin', 'radar', 'radar_green', 'radar_red', 'explosion', 'flag', 'soldier'];
-    
-    if (markerTypes.includes(currentTool)) {
-      // Validate coordinates before using
+
+    if (this.isToolbarSvgPlacementTool(currentTool)) {
       if (!e.latlng || isNaN(e.latlng.lat) || isNaN(e.latlng.lng)) {
         console.warn('Invalid LatLng in marker placement, skipping');
         return;
       }
-      if (window.app && window.app.getMarkerSystem()) {
-        // Use specific type based on picker selections
-        let markerType = currentTool;
-        if (currentTool === 'flag' && window.app.currentFlagType) {
-          markerType = window.app.currentFlagType;
-        }
-        if (currentTool === 'radar' && window.app.currentRadarType) {
-          markerType = window.app.currentRadarType;
-        }
-        window.app.getMarkerSystem().placeMarker(markerType, e.latlng);
-      } else {
-        console.error('❌ MarkerSystem not available!');
-      }
+      this.placeToolbarMarkerAtLatLng(e.latlng);
       return;
     }
-    
-    // Skip event prevention for navigate to maintain performance
+
     if (currentTool === 'navigate') {
       return;
     }
@@ -169,18 +247,23 @@ class TelestrationTools {
     
     // If switching from marker mode to telestration tool, clear marker
     if (window.app && window.app.getMarkerSystem() && window.app.getMarkerSystem().getActiveMarker()) {
-      window.app.getMarkerSystem().clearActiveMarker();
+      window.app.getMarkerSystem().clearActiveMarker({ syncToolbar: false });
     }
     
     // If switching from animation mode to telestration tool, deactivate animation
     if (window.app && window.app.animationSystem && window.app.animationSystem.currentAnimationType) {
       window.app.animationSystem.deactivate();
     }
-    
-    this.currentTool = tool;
+
+    let normalized = tool;
+    if (tool === 'tool-navigate') normalized = 'navigate';
+    else if (typeof tool === 'string' && tool.startsWith('tool-') && tool !== 'tool-navigate') {
+      normalized = tool.slice(5);
+    }
+    this.currentTool = normalized;
     
     // Configure map interaction - only disable during drawing, not tool selection
-    if (tool === 'navigate') {
+    if (normalized === 'navigate') {
       this.map.dragging.enable();
       this.map.scrollWheelZoom.enable();
       this.map.doubleClickZoom.enable();
@@ -192,16 +275,11 @@ class TelestrationTools {
       this.map.doubleClickZoom.enable();
       this.map.boxZoom.enable();
     }
-    
-    // Check if this is a marker tool - use configuration if available
-    let markerTypes = ['pin', 'radar_green', 'radar_red', 'explosion', 'flag', 'soldier']; // available markers
-    if (window.TOOLBAR_CONFIG && window.TOOLBAR_CONFIG.markers) {
-      markerTypes = Object.keys(window.TOOLBAR_CONFIG.markers.items);
-    }
-    const isMarkerTool = markerTypes.includes(tool);
-    
-    // Update UI - handle both tool buttons and marker buttons, but preserve media (not location) when overlay is open
-    document.querySelectorAll('.tool-btn:not(.location-btn)').forEach(btn => {
+
+    const toolbarBtnId = this.getToolbarButtonIdForTool(normalized);
+    const isPlacementTool = this.isToolbarSvgPlacementTool(normalized);
+
+    document.querySelectorAll('.tool-btn:not(.location-btn)').forEach((btn) => {
       const bid = btn.id || '';
       const isMediaToolbarBtn =
         btn.classList.contains('media-btn') ||
@@ -209,36 +287,40 @@ class TelestrationTools {
       if (window.simpleMediaOverlay && window.simpleMediaOverlay.isVisible && isMediaToolbarBtn) {
         return;
       }
-      // Don't deselect telestration buttons if media is open - they should work together
-      if (window.simpleMediaOverlay && window.simpleMediaOverlay.isVisible && 
-          btn.id.startsWith('tool-')) {
-        // Allow telestration button states when media is open
-        if (btn.id === `tool-${tool}`) {
+      if (window.simpleMediaOverlay && window.simpleMediaOverlay.isVisible && btn.id.startsWith('tool-')) {
+        if (toolbarBtnId && btn.id === toolbarBtnId) {
           btn.classList.add('active');
-        } else if (['tool-draw', 'tool-arrow', 'tool-region', 'tool-ruler', 'tool-polyregion', 'tool-patharrow', 'tool-navigate'].includes(btn.id)) {
+        } else if (
+          [
+            'tool-draw',
+            'tool-arrow',
+            'tool-region',
+            'tool-ruler',
+            'tool-polyregion',
+            'tool-patharrow',
+            'tool-circle_solid',
+            'tool-circle_hollow',
+            'tool-square',
+            'tool-square_hollow',
+            'tool-navigate'
+          ].includes(btn.id)
+        ) {
           btn.classList.remove('active');
         }
         return;
       }
       btn.classList.remove('active');
     });
-    
-    if (isMarkerTool) {
-      // For marker tools, activate the marker button and set marker system
-      const markerButton = document.getElementById(`marker-${tool}`);
-      if (markerButton) {
-        markerButton.classList.add('active');
-      }
-      
-      // Set active marker in marker system
-      if (window.app && window.app.getMarkerSystem()) {
-        window.app.getMarkerSystem().setActiveMarker(tool);
-      }
-    } else {
-      // For regular tools, activate the tool button
-      const toolButton = document.getElementById(`tool-${tool}`);
-      if (toolButton) {
-        toolButton.classList.add('active');
+
+    if (toolbarBtnId) {
+      const el = document.getElementById(toolbarBtnId);
+      if (el) el.classList.add('active');
+    }
+    if (window.app && window.app.getMarkerSystem()) {
+      if (isPlacementTool && toolbarBtnId) {
+        window.app.getMarkerSystem().setActiveMarker(toolbarBtnId);
+      } else {
+        window.app.getMarkerSystem().clearActiveMarker({ syncToolbar: false });
       }
     }
 
@@ -247,6 +329,19 @@ class TelestrationTools {
         el.classList.remove('active', 'loc-btn--active');
       });
     }
+
+    if (window.app && typeof window.app.syncModularLeftPanelFromState === 'function') {
+      window.app.syncModularLeftPanelFromState();
+    }
+
+    if (window.app && typeof window.app.syncTelestrationMirrorActiveState === 'function') {
+      const skipTeleMirror =
+        normalized.startsWith('map-svg-') ||
+        normalized.startsWith('marker-') ||
+        normalized.startsWith('anim-') ||
+        ['pin', 'radar', 'radar_green', 'radar_red', 'explosion', 'flag', 'soldier'].includes(normalized);
+      window.app.syncTelestrationMirrorActiveState(normalized, skipTeleMirror);
+    }
   }
 
   clearActiveDrawing() {
@@ -254,12 +349,14 @@ class TelestrationTools {
     this.map.off('touchmove', this._onDrawTouchMoveBound);
     this.map.off('touchmove', this._onArrowTouchMoveBound);
     this.map.off('touchmove', this._onRegionTouchMoveBound);
+    this.map.off('touchmove', this._onSquareTouchMoveBound);
     this.map.off('touchmove', this._onRulerTouchMoveBound);
     
     // CRITICAL: Also remove mouse move listeners
     this.map.off('mousemove', this._onDrawMoveBound);
     this.map.off('mousemove', this._onArrowMoveBound);
     this.map.off('mousemove', this._onRegionMoveBound);
+    this.map.off('mousemove', this._onSquareMoveBound);
     this.map.off('mousemove', this._onRulerMoveBound);
 
     if (this.pathArrowHeadMarker && this.map.hasLayer(this.pathArrowHeadMarker)) {
@@ -271,6 +368,14 @@ class TelestrationTools {
       if (idx > -1) this.mapCore.allDrawings.splice(idx, 1);
       this.map.removeLayer(this.drawPolyline);
     }
+    if (this.currentRegion && this.map.hasLayer(this.currentRegion)) {
+      this.map.removeLayer(this.currentRegion);
+    }
+    this.currentRegion = null;
+    if (this.currentArrow && this.map.hasLayer(this.currentArrow)) {
+      this.map.removeLayer(this.currentArrow);
+    }
+    this.currentArrow = null;
 
     // Reset state
     this.drawingLine = null;
@@ -278,6 +383,11 @@ class TelestrationTools {
     this.arrowStart = null;
     this.regionStart = null;
     this.rulerStart = null;
+    if (this.currentSquare && this.map.hasLayer(this.currentSquare)) {
+      this.map.removeLayer(this.currentSquare);
+    }
+    this.currentSquare = null;
+    this.squareStart = null;
   }
   
   clearToolButtons() {
@@ -291,9 +401,8 @@ class TelestrationTools {
       return; // Let animation system handle it
     }
     
-    // CRITICAL: Only proceed if we're using a telestration tool
-    if (!this._telestrationDrawTools().includes(this.currentTool)) {
-      return; // Not our tool, don't interfere
+    if (!this._usesTelestrationDrawingEngine()) {
+      return;
     }
     
     // CRITICAL: Don't interfere with marker interactions (including moving markers)
@@ -337,9 +446,12 @@ class TelestrationTools {
     } else if (this.currentTool === 'arrow') {
       this.arrowStart = e.latlng;
       this.map.on('mousemove', this._onArrowMoveBound);
-    } else if (this.currentTool === 'region') {
+    } else if (this._regionLikeTools().includes(this.currentTool)) {
       this.regionStart = e.latlng;
       this.map.on('mousemove', this._onRegionMoveBound);
+    } else if (this._squareTools().includes(this.currentTool)) {
+      this.squareStart = e.latlng;
+      this.map.on('mousemove', this._onSquareMoveBound);
     } else if (this.currentTool === 'ruler') {
       this.rulerStart = e.latlng;
       this.map.on('mousemove', this._onRulerMoveBound);
@@ -356,9 +468,8 @@ class TelestrationTools {
       return; // Let animation system handle it
     }
     
-    // CRITICAL: Only proceed if we're using a telestration tool
-    if (!this._telestrationDrawTools().includes(this.currentTool)) {
-      return; // Not our tool, don't interfere
+    if (!this._usesTelestrationDrawingEngine()) {
+      return;
     }
     
     window.logger.log('telestration', '🖊️ Touch start for telestration:', this.currentTool);
@@ -396,10 +507,14 @@ class TelestrationTools {
       this.arrowStart = latlng;
       this.map.on('touchmove', this._onArrowTouchMoveBound);
       window.logger.log('telestration', '🖊️ Arrow started');
-    } else if (this.currentTool === 'region') {
+    } else if (this._regionLikeTools().includes(this.currentTool)) {
       this.regionStart = latlng;
       this.map.on('touchmove', this._onRegionTouchMoveBound);
-      window.logger.log('telestration', '🖊️ Region started');
+      window.logger.log('telestration', '🖊️ Region/circle started');
+    } else if (this._squareTools().includes(this.currentTool)) {
+      this.squareStart = latlng;
+      this.map.on('touchmove', this._onSquareTouchMoveBound);
+      window.logger.log('telestration', '🖊️ Square started');
     } else if (this.currentTool === 'ruler') {
       this.rulerStart = latlng;
       this.map.on('touchmove', this._onRulerTouchMoveBound);
@@ -427,13 +542,13 @@ class TelestrationTools {
       }
     }
     
-    // Check if it's a marker tool first
-    let markerTypes = ['pin', 'radar_green', 'radar_red', 'explosion', 'flag', 'soldier'];
-    if (window.TOOLBAR_CONFIG && window.TOOLBAR_CONFIG.markers) {
-      markerTypes = Object.keys(window.TOOLBAR_CONFIG.markers.items);
-    }
-    
-    if (markerTypes.includes(this.currentTool)) {
+    if (this.isToolbarSvgPlacementTool(this.currentTool)) {
+      const anim = window.app && window.app.animationSystem;
+      if (anim && anim.currentAnimationType) {
+        try {
+          anim.deactivate();
+        } catch (_) {}
+      }
       // Handle marker placement via touch - only start tracking, don't place yet
       if (e.touches && e.touches.length === 1) {
         const touch = e.touches[0];
@@ -455,9 +570,8 @@ class TelestrationTools {
       return; // Don't continue to telestration handling
     }
     
-    // CRITICAL: Only proceed if we're using a telestration tool
-    if (!this._telestrationDrawTools().includes(this.currentTool)) {
-      return; // Not our tool, don't interfere
+    if (!this._usesTelestrationDrawingEngine()) {
+      return;
     }
     
     if (e.touches && e.touches.length === 1) {
@@ -485,8 +599,11 @@ class TelestrationTools {
       } else if (this.currentTool === 'arrow') {
         this.arrowStart = latlng;
         this.isDrawing = true;
-      } else if (this.currentTool === 'region') {
+      } else if (this._regionLikeTools().includes(this.currentTool)) {
         this.regionStart = latlng;
+        this.isDrawing = true;
+      } else if (this._squareTools().includes(this.currentTool)) {
+        this.squareStart = latlng;
         this.isDrawing = true;
       } else if (this.currentTool === 'ruler') {
         this.rulerStart = latlng;
@@ -565,17 +682,26 @@ class TelestrationTools {
         this.currentArrow = this.createArrow(this.arrowStart, latlng);
         this.currentArrow.addTo(this.map);
         
-      } else if (this.currentTool === 'region' && this.regionStart) {
+      } else if (this._regionLikeTools().includes(this.currentTool) && this.regionStart) {
         const now = Date.now();
         if (now - this.lastRegionTime < this.getPreviewThrottle()) return;
         this.lastRegionTime = now;
         
-        // Remove previous preview and create new one
         if (this.currentRegion) {
           this.map.removeLayer(this.currentRegion);
         }
-        this.currentRegion = this.createRegion(this.regionStart, latlng);
+        this.currentRegion = this.buildCircleShape(this.regionStart, latlng, this.currentTool);
         this.currentRegion.addTo(this.map);
+        
+      } else if (this._squareTools().includes(this.currentTool) && this.squareStart) {
+        const now = Date.now();
+        if (now - this.lastSquareTime < this.getPreviewThrottle()) return;
+        this.lastSquareTime = now;
+        if (this.currentSquare) {
+          this.map.removeLayer(this.currentSquare);
+        }
+        this.currentSquare = this.buildSquareShape(this.squareStart, latlng, this.currentTool);
+        this.currentSquare.addTo(this.map);
         
       } else if (this.currentTool === 'ruler' && this.rulerStart) {
         const now = Date.now();
@@ -618,18 +744,17 @@ class TelestrationTools {
     
     // Handle marker placement on touch end (like mouse click)
     if (this.markerTouchStart) {
+      const anim2 = window.app && window.app.animationSystem;
+      if (anim2 && anim2.currentAnimationType) {
+        try {
+          anim2.deactivate();
+        } catch (_) {}
+      }
       const touchDuration = Date.now() - this.markerTouchStart.time;
       
       // Only place marker if it was a quick touch (not a long hold) and didn't move much
-      if (touchDuration < 500) { // Less than 500ms = quick tap
-        if (window.app && window.app.getMarkerSystem()) {
-          // Use specific flag type if flag is selected, otherwise use current tool
-          let markerType = this.currentTool;
-          if (this.currentTool === 'flag' && window.app.currentFlagType) {
-            markerType = window.app.currentFlagType;
-          }
-          window.app.getMarkerSystem().placeMarker(markerType, this.markerTouchStart.latlng);
-        }
+      if (touchDuration < 500) {
+        this.placeToolbarMarkerAtLatLng(this.markerTouchStart.latlng);
       }
       
       // Clear marker touch state
@@ -645,10 +770,11 @@ class TelestrationTools {
         // Arrow preview is already created, just save it to mapCore
         // NOTE: Arrow will be saved in finishCurrentTool() - don't double-add here
         
-      } else if (this.currentTool === 'region' && this.currentRegion) {
-        // Region preview is already created, just save it to mapCore
-        window.logger && window.logger.log('telestration', '⭕ Saving region to mapCore');
-        // NOTE: Region will be saved in finishCurrentTool() - don't double-add here
+      } else if (this._regionLikeTools().includes(this.currentTool) && this.currentRegion) {
+        window.logger && window.logger.log('telestration', '⭕ Saving circle/region to mapCore');
+        
+      } else if (this._squareTools().includes(this.currentTool) && this.currentSquare) {
+        window.logger && window.logger.log('telestration', '▢ Saving square to mapCore');
         
       } else if (this.currentTool === 'ruler' && this.currentRuler) {
         // Ruler preview is already created, will be saved in finishCurrentTool() with proper grouping
@@ -802,37 +928,53 @@ class TelestrationTools {
     return L.layerGroup([arrowLine, triangleMarker]);
   }
 
-  // Region tool methods - separate timer for regions
+  buildCircleShape(start, endLatLng, tool) {
+    const radius = Math.max(this.map.distance(start, endLatLng), 1);
+    const c = this.currentColor;
+    const base = { radius, color: c, weight: 2, className: 'telestration-region' };
+    if (tool === 'region') {
+      return L.circle(start, { ...base, dashArray: '5,5', fillColor: c, fillOpacity: 0.3 });
+    }
+    if (tool === 'circle_solid') {
+      return L.circle(start, { ...base, fillColor: c, fillOpacity: 0.42 });
+    }
+    if (tool === 'circle_hollow') {
+      return L.circle(start, { ...base, fillOpacity: 0, fillColor: c });
+    }
+    return L.circle(start, { ...base, dashArray: '5,5', fillColor: c, fillOpacity: 0.3 });
+  }
+
+  buildSquareShape(cornerA, cornerB, tool) {
+    const b = L.latLngBounds(cornerA, cornerB);
+    const c = this.currentColor;
+    if (tool === 'square_hollow') {
+      return L.rectangle(b, { color: c, weight: 2, fillOpacity: 0, fillColor: c, className: 'telestration-region' });
+    }
+    return L.rectangle(b, { color: c, weight: 2, fillColor: c, fillOpacity: 0.38, className: 'telestration-region' });
+  }
+
+  // Region / circle tools — shared drag preview
   onRegionMove = (e) => {
     const now = Date.now();
-    if (now - this.lastRegionTime < this.getPreviewThrottle()) return; // Dynamic throttle for region
+    if (now - this.lastRegionTime < this.getPreviewThrottle()) return;
     this.lastRegionTime = now;
-    
-    if (this.regionStart) {
+
+    if (this.regionStart && this._regionLikeTools().includes(this.currentTool)) {
       if (this.currentRegion) {
         this.map.removeLayer(this.currentRegion);
       }
-      const radius = this.map.distance(this.regionStart, e.latlng);
-      this.currentRegion = L.circle(this.regionStart, {
-        radius: radius,
-        color: this.currentColor,
-        weight: 2,
-        dashArray: '5,5',
-        fillColor: this.currentColor,
-        fillOpacity: 0.3
-      });
+      this.currentRegion = this.buildCircleShape(this.regionStart, e.latlng, this.currentTool);
       this.currentRegion.addTo(this.map);
     }
   }
 
   onRegionTouchMove = (e) => {
     const now = Date.now();
-    if (now - this.lastRegionTime < this.getPreviewThrottle()) return; // Region-specific throttle
+    if (now - this.lastRegionTime < this.getPreviewThrottle()) return;
     this.lastRegionTime = now;
-    
-    if (e.touches && e.touches.length === 1 && this.regionStart) {
+
+    if (e.touches && e.touches.length === 1 && this.regionStart && this._regionLikeTools().includes(this.currentTool)) {
       const touch = e.touches[0];
-      // Fix: Use proper container coordinates instead of clientX/clientY
       const mapContainer = this.map.getContainer();
       const mapRect = mapContainer.getBoundingClientRect();
       const containerPoint = [touch.clientX - mapRect.left, touch.clientY - mapRect.top];
@@ -840,16 +982,41 @@ class TelestrationTools {
       if (this.currentRegion) {
         this.map.removeLayer(this.currentRegion);
       }
-      const radius = this.map.distance(this.regionStart, latlng);
-      this.currentRegion = L.circle(this.regionStart, {
-        radius: radius,
-        color: this.currentColor,
-        weight: 2,
-        dashArray: '5,5',
-        fillColor: this.currentColor,
-        fillOpacity: 0.3
-      });
+      this.currentRegion = this.buildCircleShape(this.regionStart, latlng, this.currentTool);
       this.currentRegion.addTo(this.map);
+    }
+  }
+
+  onSquareMove = (e) => {
+    const now = Date.now();
+    if (now - this.lastSquareTime < this.getPreviewThrottle()) return;
+    this.lastSquareTime = now;
+
+    if (this.squareStart && this._squareTools().includes(this.currentTool)) {
+      if (this.currentSquare) {
+        this.map.removeLayer(this.currentSquare);
+      }
+      this.currentSquare = this.buildSquareShape(this.squareStart, e.latlng, this.currentTool);
+      this.currentSquare.addTo(this.map);
+    }
+  }
+
+  onSquareTouchMove = (e) => {
+    const now = Date.now();
+    if (now - this.lastSquareTime < this.getPreviewThrottle()) return;
+    this.lastSquareTime = now;
+
+    if (e.touches && e.touches.length === 1 && this.squareStart && this._squareTools().includes(this.currentTool)) {
+      const touch = e.touches[0];
+      const mapContainer = this.map.getContainer();
+      const mapRect = mapContainer.getBoundingClientRect();
+      const containerPoint = [touch.clientX - mapRect.left, touch.clientY - mapRect.top];
+      const latlng = this.map.containerPointToLatLng(containerPoint);
+      if (this.currentSquare) {
+        this.map.removeLayer(this.currentSquare);
+      }
+      this.currentSquare = this.buildSquareShape(this.squareStart, latlng, this.currentTool);
+      this.currentSquare.addTo(this.map);
     }
   }
 
@@ -988,7 +1155,7 @@ class TelestrationTools {
         this.currentArrow = null;
       }
       this.arrowStart = null;
-    } else if (this.currentTool === 'region') {
+    } else if (this._regionLikeTools().includes(this.currentTool)) {
       this.map.off('mousemove', this._onRegionMoveBound);
       this.map.off('touchmove', this._onRegionTouchMoveBound);
       if (this.currentRegion) {
@@ -996,6 +1163,14 @@ class TelestrationTools {
         this.currentRegion = null;
       }
       this.regionStart = null;
+    } else if (this._squareTools().includes(this.currentTool)) {
+      this.map.off('mousemove', this._onSquareMoveBound);
+      this.map.off('touchmove', this._onSquareTouchMoveBound);
+      if (this.currentSquare) {
+        this.mapCore.addDrawing(this.currentSquare);
+        this.currentSquare = null;
+      }
+      this.squareStart = null;
     } else if (this.currentTool === 'ruler') {
       this.map.off('mousemove', this._onRulerMoveBound);
       this.map.off('touchmove', this._onRulerTouchMoveBound);
@@ -1140,31 +1315,18 @@ class TelestrationTools {
     return { line, label, startMarker, endMarker };
   }
 
-  // Create region/highlight circle (yellow)
+  /** @deprecated Use buildCircleShape — kept for any external callers */
   createRegion(start, end) {
-    const radius = this.map.distance(start, end);
-    
-    const circle = L.circle(start, {
-      radius: radius,
-      color: this.currentColor,
-      weight: 2,
-      dashArray: '5,5',
-      fillColor: this.currentColor,
-      fillOpacity: 0.3,
-      className: 'telestration-region'
-    });
-
-    // Add to map
-    circle.addTo(this.map);
-
-    return circle;
+    return this.buildCircleShape(start, end, 'region');
   }
 
   // ===== COLOR MANAGEMENT =====
   
-  // Get stroke style based on color (dashed for blue)
+  // Get stroke style based on color (dashed for primary blue + modular light-blue swatch)
   getStrokeStyle() {
-    const isDashedBlue = this.currentColor === '#0066ff';
+    const c = String(this.currentColor || '').toLowerCase();
+    const dashedBlues = new Set(['#0066ff', '#b3dfff']);
+    const isDashedBlue = dashedBlues.has(c);
     return {
       color: this.currentColor,
       weight: 6,

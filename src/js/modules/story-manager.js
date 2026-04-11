@@ -52,7 +52,7 @@ const StoryManager = (() => {
     el.className = 'touch-auth-required-toast';
     el.setAttribute('role', 'alert');
     el.innerHTML =
-      'Presets are stored per account. <a href="/account.html" class="touch-auth-toast-signin">Sign in</a> to load and save yours.';
+      'Presets are stored per account. <a href="/login/" class="touch-auth-toast-signin">Sign in</a> to load and save yours.';
     el.style.zIndex = '2147483000';
     el.title = 'Click to dismiss';
     const signIn = el.querySelector('.touch-auth-toast-signin');
@@ -66,7 +66,7 @@ const StoryManager = (() => {
         if (typeof window.TOUCH_openAccountModal === 'function') {
           window.TOUCH_openAccountModal('');
         } else {
-          window.location.assign('/account.html');
+          window.location.assign('/login/');
         }
       });
     }
@@ -2710,6 +2710,8 @@ const StoryManager = (() => {
     const app = window.app || window._appInstance;
     const ms = app && typeof app.getMarkerSystem === 'function' ? app.getMarkerSystem() : null;
     if (!ms || typeof ms.placeMarker !== 'function') return;
+    const placeFn =
+      typeof ms.placeLiveToolbarMarker === 'function' ? ms.placeLiveToolbarMarker.bind(ms) : ms.placeMarker.bind(ms);
     const placed = [];
     const placeAll = () => {
       rows.forEach((row) => {
@@ -2719,7 +2721,7 @@ const StoryManager = (() => {
         const lng = Number(row.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
         try {
-          const m = ms.placeMarker(kind, L.latLng(lat, lng), { fromSceneToolbarRestore: true });
+          const m = placeFn(kind, L.latLng(lat, lng), { fromSceneToolbarRestore: true });
           if (m) placed.push(m);
         } catch (_) {}
       });
@@ -3032,12 +3034,18 @@ const StoryManager = (() => {
       newsWaterOpacity: typeof cfg.newsStyleWaterOpacity === 'number' ? cfg.newsStyleWaterOpacity : 0,
       newsLandColor: cfg.newsStyleLandColor || '#000000',
       newsLandOpacity: typeof cfg.newsStyleLandOpacity === 'number' ? cfg.newsStyleLandOpacity : 0,
-      view: {
-        lat: 50.4501,
-        lng: 30.5234,
-        zoom: 6,
-        animate: true
-      },
+      view: (function () {
+        const v =
+          typeof window.TOUCH_getStartupMapView === 'function'
+            ? window.TOUCH_getStartupMapView()
+            : { lat: 25.3, lng: 51.02, zoom: 9.25 };
+        return {
+          lat: v.lat,
+          lng: v.lng,
+          zoom: v.zoom,
+          animate: true
+        };
+      })(),
       fills: [],
       fillWithFlag: false,
       cityFills: [],

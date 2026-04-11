@@ -575,17 +575,58 @@
     textBySel('#scene-marker-box-width-lbl', t('markerBorderWidth'));
     textBySel('#scene-marker-box-stroke-lbl', t('markerBorderOnly'));
     // Toolbar: keep original icon/button structure; translate labels via accessibility attrs only.
-    ensureToolbarButtonIconStructure('marker-pin');
+    const mapSvgIds = Array.isArray(window.TOUCH_MAP_SVG_TOOLBAR_IDS) ? window.TOUCH_MAP_SVG_TOOLBAR_IDS : [];
+    mapSvgIds.forEach((id, idx) => {
+      ensureToolbarButtonIconStructure(id);
+      if (id === 'map-svg-01') {
+        setAttrBySel('#' + id, 'aria-label', isAr ? 'تكبير' : 'Zoom in');
+        setAttrBySel('#' + id, 'title', isAr ? 'تكبير' : 'Zoom in');
+        return;
+      }
+      if (id === 'map-svg-22') {
+        setAttrBySel('#' + id, 'aria-label', isAr ? 'تصغير' : 'Zoom out');
+        setAttrBySel('#' + id, 'title', isAr ? 'تصغير' : 'Zoom out');
+        return;
+      }
+      {
+        const flagSlot = (typeof window !== 'undefined' && window.TOUCH_FLAG_MAP_SVG_SLOT) || 'map-svg-20';
+        const isFlagCell =
+          id === flagSlot ||
+          (typeof window.TOUCH_isFlagPickerMapSvgTool === 'function' && window.TOUCH_isFlagPickerMapSvgTool(id));
+        if (isFlagCell) {
+          const lbl = isAr ? 'علامات الأعلام' : 'Flag markers';
+          setAttrBySel('#' + id, 'aria-label', lbl);
+          setAttrBySel('#' + id, 'title', lbl);
+          return;
+        }
+      }
+      if (id === 'map-svg-12') {
+        setAttrBySel('#' + id, 'aria-label', isAr ? 'تراجع' : 'Undo');
+        setAttrBySel('#' + id, 'title', isAr ? 'تراجع' : 'Undo');
+        return;
+      }
+      if (id === 'map-svg-11') {
+        setAttrBySel('#' + id, 'aria-label', isAr ? 'مسح الكل' : 'Clear all');
+        setAttrBySel('#' + id, 'title', isAr ? 'مسح الكل' : 'Clear all');
+        return;
+      }
+      const slot = idx + 1;
+      const arLbl = 'أيقونة خريطة ' + slot;
+      const enLbl = 'Map icon ' + slot;
+      setAttrBySel('#' + id, 'aria-label', isAr ? arLbl : enLbl);
+      setAttrBySel('#' + id, 'title', isAr ? arLbl : enLbl);
+    });
+    textBySel('#flag-picker-panel-label', isAr ? 'الأعلام' : 'Flags');
+    textBySel('#toolbar-modular-scenes-label', t('stories'));
     ensureToolbarButtonIconStructure('tool-draw');
-    const markerLbl = t('toolbarMarkers');
     const drawLbl = t('toolbarDraw');
-    setAttrBySel('#marker-pin', 'aria-label', markerLbl);
-    setAttrBySel('#marker-pin', 'title', markerLbl);
     setAttrBySel('#tool-draw', 'aria-label', drawLbl);
     setAttrBySel('#tool-draw', 'title', drawLbl);
     const scenePanelToolLbl = t('scenePanelToolbar');
-    setAttrBySel('#scene-panel-btn', 'aria-label', scenePanelToolLbl);
-    setAttrBySel('#scene-panel-btn', 'title', scenePanelToolLbl);
+    if (document.getElementById('scene-panel-btn')) {
+      setAttrBySel('#scene-panel-btn', 'aria-label', scenePanelToolLbl);
+      setAttrBySel('#scene-panel-btn', 'title', scenePanelToolLbl);
+    }
 
     // Scene panel explicit copy (avoid fragile phrase matching).
     textBySel('#scene-default-basemap-title', isAr ? 'الخريطة الافتراضية' : 'DEFAULT BASEMAP');

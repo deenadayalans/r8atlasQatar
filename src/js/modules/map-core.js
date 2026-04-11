@@ -140,7 +140,10 @@ function resolveStartupVectorStyleAndMeta(chCfg) {
   const wantLight = base === 'light';
   const localStyles = (chCfg && chCfg.localVectorStyles) || {};
   const localEnabled = chCfg ? chCfg.localVectorEnabled !== false : true;
-  const customMapboxStyle = chCfg && chCfg.mapboxStyleUrl;
+  const customMapboxStyle =
+    typeof window.TOUCH_getMapboxBasemapStyleUrl === 'function'
+      ? window.TOUCH_getMapboxBasemapStyleUrl()
+      : chCfg && chCfg.mapboxStyleUrl;
   const customSatStyle = chCfg && chCfg.mapboxSatelliteStyleUrl;
   if (wantSat) {
     const satUrl = (typeof customSatStyle === 'string' && customSatStyle.trim())
@@ -354,8 +357,17 @@ class MapCore {
     const zoomDelta = typeof mapCfgZoom.zoomDelta === 'number' ? mapCfgZoom.zoomDelta : 0.25;
     const wheelPx = typeof mapCfgZoom.wheelPxPerZoomLevel === 'number' ? mapCfgZoom.wheelPxPerZoomLevel : 320;
 
-    const defaultCenter = [50.4501, 30.5234]; // Kiev, Ukraine
-    const defaultZoom = 6;
+    let defaultCenter = [25.3, 51.02];
+    let defaultZoom = 9.25;
+    try {
+      if (typeof window.TOUCH_getStartupMapView === 'function') {
+        const v = window.TOUCH_getStartupMapView();
+        if (v && Number.isFinite(v.lat) && Number.isFinite(v.lng) && Number.isFinite(v.zoom)) {
+          defaultCenter = [v.lat, v.lng];
+          defaultZoom = v.zoom;
+        }
+      }
+    } catch (_) {}
     const persistView = mapCfgZoom.persistLastMapView !== false;
     const saved = persistView ? MapCore.readPersistedMapView() : null;
     const initialCenter = saved ? [saved.lat, saved.lng] : defaultCenter;
@@ -364,9 +376,29 @@ class MapCore {
     // Keep pan inside one world (±180°, ±85.05°) so the viewport never shows empty “blank” past map tiles.
     const MERC_MAX_LAT = 85.05112877980659;
     const worldBounds = L.latLngBounds([-MERC_MAX_LAT, -180], [MERC_MAX_LAT, 180]);
-    const constrainWorld = mapCfgZoom.panWithinWorldBounds !== false;
+    let constrainWorld = mapCfgZoom.panWithinWorldBounds !== false;
     const visRaw = Number(mapCfgZoom.worldBoundsViscosity);
     const worldViscosity = Number.isFinite(visRaw) ? Math.max(0, Math.min(1, visRaw)) : 1;
+
+    const qOnlyCfg = mapCfgZoom.qatarOnlyMap;
+    const qatarOnlyEnabled = !!(qOnlyCfg && qOnlyCfg.enabled);
+    let qatarBounds = null;
+    if (qatarOnlyEnabled && Array.isArray(qOnlyCfg.maxBounds) && qOnlyCfg.maxBounds.length === 2) {
+      try {
+        qatarBounds = L.latLngBounds(qOnlyCfg.maxBounds[0], qOnlyCfg.maxBounds[1]);
+        const c = L.latLng(initialCenter[0], initialCenter[1]);
+        if (!qatarBounds.contains(c)) {
+          const qc = qatarBounds.getCenter();
+          initialCenter = [qc.lat, qc.lng];
+        }
+        const qMinZ = Number(qOnlyCfg.minZoom);
+        const qMaxZ = Number(qOnlyCfg.maxZoom);
+        if (Number.isFinite(qMinZ)) initialZoom = Math.max(qMinZ, initialZoom);
+        if (Number.isFinite(qMaxZ)) initialZoom = Math.min(qMaxZ, initialZoom);
+      } catch (_) {
+        qatarBounds = null;
+      }
+    }
 
     // Initialize the map with smooth zoom settings
     const mapInit = {
@@ -390,15 +422,26 @@ class MapCore {
 
       fullscreenControl: false // Disable automatic fullscreen - we'll add manually
     };
-    if (constrainWorld) {
+    if (qatarBounds) {
+      mapInit.maxBounds = qatarBounds;
+      const qVis = Number(qOnlyCfg.maxBoundsViscosity);
+      mapInit.maxBoundsViscosity = Number.isFinite(qVis) ? Math.max(0, Math.min(1, qVis)) : 1;
+      const qMinZ = Number(qOnlyCfg.minZoom);
+      const qMaxZ = Number(qOnlyCfg.maxZoom);
+      if (Number.isFinite(qMinZ)) mapInit.minZoom = Math.max(2, qMinZ);
+      if (Number.isFinite(qMaxZ)) mapInit.maxZoom = Math.min(22, qMaxZ);
+      constrainWorld = false;
+    } else if (constrainWorld) {
       mapInit.maxBounds = worldBounds;
       mapInit.maxBoundsViscosity = worldViscosity;
     }
     this.map = L.map('map', mapInit);
 
     // Store original bounds for suspension during zoom to prevent label drift
-    this._originalBounds = constrainWorld ? worldBounds : null;
-    this._originalViscosity = worldViscosity;
+    this._originalBounds = qatarBounds || (constrainWorld ? worldBounds : null);
+    this._originalViscosity = qatarBounds
+      ? mapInit.maxBoundsViscosity
+      : worldViscosity;
 
     this._onBasemapLabelPanZoom = () => {
       if (typeof this._refreshBasemapLabelMarkerPositionsFromOffsets === 'function') {

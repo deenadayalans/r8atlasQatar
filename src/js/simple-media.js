@@ -423,9 +423,7 @@ class SimpleMediaOverlay {
           target.classList.contains('custom-play-btn') || 
           target.classList.contains('custom-progress') ||
           target.closest('#broadcast-toolbar') ||
-          target.closest('.tool-btn') ||
-          target.id === 'undo-last' ||
-          target.id === 'clear-all'
+          target.closest('.tool-btn')
       )) {
         return; // Let button events work normally
       }
@@ -852,22 +850,15 @@ class SimpleMediaOverlay {
   disableNonEssentialButtons() {
     window.logger && window.logger.log('🔒 Disabling non-essential buttons for media mode', 'media');
     
-    // Disable marker buttons completely
-    document.querySelectorAll('.tool-btn[id^="marker-"]').forEach(btn => {
+    // Disable map icon slots (18× icon_svgs grid)
+    document.querySelectorAll('#touch-toolbar-map-icons .tool-btn, .tool-btn[id^="map-svg-"]').forEach(btn => {
       btn.style.opacity = '0.3';
       btn.style.pointerEvents = 'none';
       btn.classList.add('media-dimmed');
     });
     
-    // Disable animation buttons completely
-    document.querySelectorAll('.tool-btn[id^="anim-"]').forEach(btn => {
-      btn.style.opacity = '0.3';  
-      btn.style.pointerEvents = 'none';
-      btn.classList.add('media-dimmed');
-    });
-    
     // Disable navigation, arrow, ruler, region completely
-    document.querySelectorAll('#tool-navigate, #tool-arrow, #tool-region, #tool-ruler, #tool-polyregion, #tool-patharrow').forEach(btn => {
+    document.querySelectorAll('#tool-navigate, #tool-arrow, #tool-region, #tool-ruler, #tool-polyregion, #tool-patharrow, #tool-circle_solid, #tool-circle_hollow, #tool-square, #tool-square_hollow').forEach(btn => {
       btn.style.opacity = '0.3';
       btn.style.pointerEvents = 'none';
       btn.classList.add('media-dimmed');
@@ -880,11 +871,6 @@ class SimpleMediaOverlay {
       btn.classList.remove('media-dimmed');
     });
     
-    document.querySelectorAll('#undo-btn, #clear-all').forEach(btn => {
-      btn.style.opacity = '1';
-      btn.style.pointerEvents = 'auto';
-      btn.classList.remove('media-dimmed');
-    });
     
     // Preset slots stay clickable (tap = close media + load scene) but look inactive — same as .active
     document.querySelectorAll('.location-btn').forEach(btn => {

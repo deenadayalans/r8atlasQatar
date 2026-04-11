@@ -522,6 +522,8 @@
       /** country_boundaries lines only for ISOs in `_highlighted` — aligns stroke with fills when using style admin0. */
       this._vectorFilledSyncBorderLayerId = 'touch-filled-sync-border-layer';
       this._vectorCoastlineLayerId = 'touch-country-coastline-layer';
+      /** Qatar-only mode: country_boundaries lines where ISO is QA/QAT (land + maritime segments tagged in tileset). */
+      this._qatarOnlyScopeLayerId = 'touch-qatar-only-boundaries';
       this._vectorLandBordersSourceId = 'touch-land-borders-src';
       this._boundariesAdmLinesSourceId = 'touch-boundaries-admLines-src';
       this._boundariesAdmin0LayerId = 'touch-boundaries-admin0';
@@ -1288,7 +1290,10 @@
 
       const cfg = window.TOUCH_CONFIG && window.TOUCH_CONFIG.countryHighlights;
       const token = cfg && cfg.mapboxToken;
-      const customMapboxStyle = cfg && cfg.mapboxStyleUrl;
+      const customMapboxStyle =
+        typeof window.TOUCH_getMapboxBasemapStyleUrl === 'function'
+          ? window.TOUCH_getMapboxBasemapStyleUrl()
+          : cfg && cfg.mapboxStyleUrl;
       const customSatelliteStyle = cfg && cfg.mapboxSatelliteStyleUrl;
       const allowMapboxStyleFallback = !!(cfg && cfg.allowMapboxStyleFallback);
       const localStyles = (cfg && cfg.localVectorStyles) || {};
@@ -1729,6 +1734,7 @@
         }
         const lineColor = this.getBorderCoastlineColor();
         const lineWidth = this.getLandBorderThickness();
+        const qOnlyCfg = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.qatarOnlyMap;
         const useBoundariesTileset = !!(window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.landBordersUseBoundariesTileset);
         const layersCfg = typeof mc._getLandBordersLayersConfig === 'function' ? mc._getLandBordersLayersConfig() : ['country'];
 
@@ -1778,6 +1784,18 @@
                 glMap.setPaintProperty(this._vectorBorderLayerId, 'line-width', lineWidth);
               } catch (_) {}
             }
+          }
+        }
+        {
+          const glMapQ = this._getActiveMapboxMap();
+          if (glMapQ && glMapQ.getLayer(this._qatarOnlyScopeLayerId)) {
+            try {
+              const qw = (qOnlyCfg && typeof qOnlyCfg.boundaryLineWidth === 'number' && qOnlyCfg.boundaryLineWidth > 0)
+                ? qOnlyCfg.boundaryLineWidth
+                : lineWidth;
+              glMapQ.setPaintProperty(this._qatarOnlyScopeLayerId, 'line-color', lineColor);
+              glMapQ.setPaintProperty(this._qatarOnlyScopeLayerId, 'line-width', qw);
+            } catch (_) {}
           }
         }
         return;
@@ -2963,6 +2981,74 @@
       } catch (_) {}
     }
 
+    /**
+     * Mapbox country_boundaries arcs/polygons tagged for Qatar (QA / QAT on any iso field).
+     * Does not mask basemap tiles outside Qatar — use map.qatarOnlyMap.maxBounds to limit the view.
+     */
+    _ensureQatarOnlyScopeLayers(glMap) {
+      if (!glMap) return;
+      const q = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.qatarOnlyMap;
+      const enabled = !!(q && q.enabled);
+      try {
+        if (!enabled) {
+          if (glMap.getLayer(this._qatarOnlyScopeLayerId)) {
+            glMap.setLayoutProperty(this._qatarOnlyScopeLayerId, 'visibility', 'none');
+          }
+          return;
+        }
+      } catch (_) {
+        return;
+      }
+      try {
+        if (!glMap.getSource(this._vectorFillSourceId)) return;
+        const beforeId = this._getVectorFillBeforeLayerId(glMap);
+        const QATAR_ISO_MATCH = ['any',
+          ['==', ['upcase', ['coalesce', ['get', 'iso_3166_1'], '']], 'QA'],
+          ['==', ['upcase', ['coalesce', ['get', 'iso_3166_1_alpha_3'], '']], 'QAT'],
+          ['==', ['upcase', ['coalesce', ['get', 'iso_3166_1_left'], '']], 'QA'],
+          ['==', ['upcase', ['coalesce', ['get', 'iso_3166_1_right'], '']], 'QA'],
+          ['==', ['upcase', ['coalesce', ['get', 'adm0_a3_l'], '']], 'QAT'],
+          ['==', ['upcase', ['coalesce', ['get', 'adm0_a3_r'], '']], 'QAT']
+        ];
+        const filter = ['all',
+          COUNTRY_BOUNDARIES_DISPUTED_OK_ANY,
+          COUNTRY_BOUNDARIES_WORLDVIEW_MATCH_ANY,
+          QATAR_ISO_MATCH
+        ];
+        const lineColor = this.getBorderCoastlineColor();
+        const cfgW = q && typeof q.boundaryLineWidth === 'number' ? q.boundaryLineWidth : null;
+        const lineWidth = cfgW != null && cfgW > 0 ? cfgW : Math.max(1, this.getLandBorderThickness());
+        if (!glMap.getLayer(this._qatarOnlyScopeLayerId)) {
+          glMap.addLayer({
+            id: this._qatarOnlyScopeLayerId,
+            type: 'line',
+            source: this._vectorFillSourceId,
+            'source-layer': 'country_boundaries',
+            minzoom: 0,
+            maxzoom: 17,
+            filter,
+            paint: {
+              'line-color': lineColor,
+              'line-width': lineWidth,
+              'line-opacity': 0.95
+            },
+            layout: { visibility: 'visible' }
+          }, beforeId);
+        } else {
+          try { glMap.setFilter(this._qatarOnlyScopeLayerId, filter); } catch (_) {}
+          try {
+            glMap.setPaintProperty(this._qatarOnlyScopeLayerId, 'line-color', lineColor);
+            glMap.setPaintProperty(this._qatarOnlyScopeLayerId, 'line-width', lineWidth);
+            glMap.setLayoutProperty(this._qatarOnlyScopeLayerId, 'visibility', 'visible');
+          } catch (_) {}
+        }
+      } catch (e) {
+        if (window.console && typeof window.console.warn === 'function') {
+          window.console.warn('[TOUCH] Qatar-only boundaries layer:', e && e.message ? e.message : e);
+        }
+      }
+    }
+
     _ensureVectorCountryFillLayer(glMap) {
       if (!glMap) return false;
       try {
@@ -3070,6 +3156,7 @@
             layout: { visibility: 'none' }
           }, beforeId);
         }
+        try { this._ensureQatarOnlyScopeLayers(glMap); } catch (_) {}
         return true;
       } catch (_) {
         return false;
@@ -3249,6 +3336,13 @@
         if (glMap.getLayer(this._vectorCoastlineLayerId)) {
           glMap.setPaintProperty(this._vectorCoastlineLayerId, 'line-color', lineColor);
           glMap.setPaintProperty(this._vectorCoastlineLayerId, 'line-width', w);
+        }
+        if (glMap.getLayer(this._qatarOnlyScopeLayerId)) {
+          const q = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.qatarOnlyMap;
+          const cfgW = q && typeof q.boundaryLineWidth === 'number' ? q.boundaryLineWidth : null;
+          const qw = cfgW != null && cfgW > 0 ? cfgW : w;
+          glMap.setPaintProperty(this._qatarOnlyScopeLayerId, 'line-color', lineColor);
+          glMap.setPaintProperty(this._qatarOnlyScopeLayerId, 'line-width', qw);
         }
       } catch (_) {}
     }

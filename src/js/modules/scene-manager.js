@@ -1,5 +1,6 @@
 /**
- * Scenes for the active story: database (broadcast_scenes) or files (presets tagged with touchStoryBundleId).
+ * Scenes for the active story: database (broadcast_scenes) or file bundles
+ * (`GET /api/story-bundles/:storyId/scenes` — not the legacy preset library list).
  */
 (function (global) {
   let _selectedSceneId = null;
@@ -58,57 +59,6 @@
     return { ok: resp.ok, status: resp.status, data };
   }
 
-  /** One row per touchStoryRole when the same bundle was applied more than once (legacy duplicates). */
-  function _dedupeSceneRowsByRole(rows) {
-    const sm = global.storyManager;
-    const slots = typeof sm.getSlots === 'function' ? sm.getSlots() : [];
-    const slotByNum = {};
-    slots.forEach((r) => {
-      const n = r && r.slot != null ? parseInt(r.slot, 10) : 0;
-      if (n >= 1 && n <= _maxQuickSlotsNow() && r.storyId) slotByNum[n] = String(r.storyId);
-    });
-    function pickBetter(a, b, role) {
-      if (/^p\d+$/.test(role)) {
-        const n = parseInt(role.slice(1), 10);
-        const want = slotByNum[n];
-        if (want) {
-          const am = String(a.id) === want;
-          const bm = String(b.id) === want;
-          if (am !== bm) return am ? a : b;
-        }
-      }
-      return String(a.id) >= String(b.id) ? a : b;
-    }
-    const groups = new Map();
-    const noRole = [];
-    rows.forEach((row) => {
-      const role = row.touchStoryRole ? String(row.touchStoryRole).toLowerCase() : '';
-      if (!role) {
-        noRole.push(row);
-        return;
-      }
-      if (!groups.has(role)) groups.set(role, []);
-      groups.get(role).push(row);
-    });
-    const byRole = new Map();
-    groups.forEach((list, role) => {
-      let w = list[0];
-      for (let i = 1; i < list.length; i++) w = pickBetter(w, list[i], role);
-      byRole.set(role, w);
-    });
-    const order = [];
-    for (let i = 1; i <= _maxQuickSlotsNow(); i++) order.push('p' + i);
-    const out = [];
-    order.forEach((r) => {
-      const row = byRole.get(r);
-      if (row) out.push(row);
-    });
-    byRole.forEach((row, r) => {
-      if (order.indexOf(r) < 0) out.push(row);
-    });
-    return out.concat(noRole);
-  }
-
   async function refreshFile() {
     const root = document.getElementById('scene-manager-root');
     const sm = global.storyManager;
@@ -123,16 +73,29 @@
     }
 
     try {
-      await sm.loadList();
-    } catch (_) {}
-    try {
       if (typeof sm.loadSlots === 'function') await sm.loadSlots();
     } catch (_) {}
 
-    const fullList = typeof sm.getList === 'function' ? sm.getList() : [];
-    let rows = fullList.filter((p) => p && String(p.touchStoryBundleId || '') === String(sid));
-    rows = _dedupeSceneRowsByRole(rows);
     const showName = (await _fetchBundleName(sid)) || sid;
+
+    let rows = [];
+    try {
+      const r = await fetch('/api/story-bundles/' + encodeURIComponent(sid) + '/scenes', {
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      const data = await r.json().catch(() => null);
+      if (!r.ok) {
+        root.innerHTML = '<p class="scene-mgr-empty">Could not load scenes.</p>';
+        _status('HTTP ' + r.status);
+        return;
+      }
+      rows = Array.isArray(data) ? data : [];
+    } catch (e) {
+      root.innerHTML = '<p class="scene-mgr-empty">Could not load scenes.</p>';
+      _status(e.message || 'Load failed');
+      return;
+    }
 
     root.innerHTML = '';
     const head = document.createElement('div');
@@ -159,16 +122,33 @@
       loadBtn.textContent = 'Active';
       loadBtn.title = 'Make this scene active on the map';
       loadBtn.onclick = async () => {
-        const prevActive = typeof sm.getActiveId === 'function' ? sm.getActiveId() : null;
-        const switchingScene = prevActive != null && String(prevActive) !== String(row.id);
-        const loaded = await sm.applyStory(
-          row.id,
-          switchingScene ? { preserveLiveMapboxTilt: true } : {}
-        );
-        if (loaded === null) {
+        let gr;
+        try {
+          const resp = await fetch(
+            '/api/story-bundles/' + encodeURIComponent(sid) + '/scenes/' + encodeURIComponent(row.id),
+            { credentials: 'same-origin', cache: 'no-store' }
+          );
+          const payload = await resp.json().catch(() => null);
+          gr = { ok: resp.ok, data: payload };
+        } catch (_) {
+          gr = { ok: false };
+        }
+        if (!gr.ok || !gr.data || !gr.data.payload || typeof gr.data.payload !== 'object') {
           _status('Could not activate scene');
           return;
         }
+        const merged = Object.assign({}, gr.data.payload, {
+          id: row.id,
+          name: row.name || gr.data.name || gr.data.payload.name
+        });
+        const prevActive = typeof sm.getActiveId === 'function' ? sm.getActiveId() : null;
+        const switchingScene = prevActive != null && String(prevActive) !== String(row.id);
+        await sm.applyStory(
+          row.id,
+          switchingScene
+            ? { preloadedStory: merged, preserveLiveMapboxTilt: true }
+            : { preloadedStory: merged }
+        );
         _selectedSceneId = row.id;
         const app = global._appInstance;
         if (app && typeof app._refreshSlotIndicators === 'function') app._refreshSlotIndicators(null);
@@ -243,9 +223,37 @@
       delBtn.textContent = 'Delete';
       delBtn.onclick = async () => {
         if (!global.confirm('Delete scene "' + (row.name || row.id) + '"?')) return;
-        if (typeof sm.deleteStory === 'function') await sm.deleteStory(row.id);
-        else return;
+        if (typeof sm.canWritePresets === 'function' && !sm.canWritePresets()) {
+          _status('Cannot delete (read-only).');
+          return;
+        }
+        let dr;
+        try {
+          const resp = await fetch(
+            '/api/story-bundles/' + encodeURIComponent(sid) + '/scenes/' + encodeURIComponent(row.id),
+            { method: 'DELETE', credentials: 'same-origin' }
+          );
+          const body = await resp.json().catch(() => ({}));
+          dr = { ok: resp.ok, data: body };
+        } catch (e) {
+          dr = { ok: false, data: { error: e.message } };
+        }
+        if (!dr.ok) {
+          _status((dr.data && dr.data.error) || 'Delete failed');
+          return;
+        }
         if (_selectedSceneId === row.id) _selectedSceneId = null;
+        const actSc = typeof sm.getActiveId === 'function' ? String(sm.getActiveId() || '').trim() : '';
+        const actSt = String(global.__touchActiveStoryId || '').trim();
+        if (actSc && actSc === String(row.id) && actSt === String(sid)) {
+          const sbm = global.storyBundleManager;
+          if (sbm && typeof sbm.resetMapAfterActiveSceneDeleted === 'function') {
+            await sbm.resetMapAfterActiveSceneDeleted(sid, row.id);
+          }
+        }
+        try {
+          await sm.loadList();
+        } catch (_) {}
         await refresh();
         _status('Deleted.');
       };
@@ -281,20 +289,30 @@
         return;
       }
       if (typeof sm.canWritePresets === 'function' && !sm.canWritePresets()) return;
-      const payload = await sm.buildStoryPayload(name, '');
-      if (!payload) {
-        _status(sm.getLastSaveError ? sm.getLastSaveError() : 'Could not create scene');
+      let cr;
+      try {
+        const resp = await fetch('/api/story-bundles/' + encodeURIComponent(sid) + '/scenes', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, payload: {} })
+        });
+        const body = await resp.json().catch(() => ({}));
+        cr = { ok: resp.ok, data: body };
+      } catch (e) {
+        cr = { ok: false, data: { error: e.message } };
+      }
+      if (!cr.ok) {
+        _status((cr.data && cr.data.error) || 'Create failed');
         return;
       }
-      payload.touchStoryBundleId = sid;
-      payload.touchStoryBundleName = showName;
-      const pr = await _saveFilePreset(payload);
-      if (!pr.ok) {
-        _status((pr.data && pr.data.error) || 'Create failed');
-        return;
-      }
-      if (typeof sm.setStoryCacheEntry === 'function' && payload.id) {
-        sm.setStoryCacheEntry(String(payload.id), payload);
+      const sceneObj = cr.data && cr.data.scene ? cr.data.scene : null;
+      if (sceneObj && sceneObj.id && typeof sm.setStoryCacheEntry === 'function') {
+        const minimal = Object.assign({}, sceneObj.payload || {}, {
+          id: sceneObj.id,
+          name: sceneObj.name || name
+        });
+        sm.setStoryCacheEntry(String(sceneObj.id), minimal);
       }
       inp.value = '';
       try {

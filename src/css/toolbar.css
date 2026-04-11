@@ -19,16 +19,9 @@
   transition: opacity 0.3s ease-in-out;
 }
 
-/* Toolbar-height separator with 6px padding from edges */
+/* Legacy vertical split removed: tools + location slots share one column */
 #broadcast-toolbar::after {
-  content: '';
-  position: absolute;
-  left: 113px; /* Approximate column boundary: 6px + 101px (left column width) + 6px */
-  top: 6px;    /* 6px from toolbar top */
-  bottom: 6px; /* 6px from toolbar bottom */
-  width: 1px;
-  background: rgba(17, 17, 17, 0.3);
-  pointer-events: none;
+  display: none;
 }
 
 #broadcast-toolbar.icons-loaded {
@@ -44,19 +37,7 @@
   width: 100%;
 }
 
-.icons-cell {
-  vertical-align: top;
-  width: auto;
-  padding: 0 6px 0 0;
-  margin: 0;
-}
-
 /* REMOVE spacing from ALL elements */
-.icons-cell .toolbar-section {
-  margin: 0 !important;
-  padding: 0 !important;
-}
-
 .locations-cell .toolbar-section {
   margin: 0 !important;
   padding: 0 !important;
@@ -76,13 +57,13 @@
 }
 
 /* Remove any spacing from the first section */
-.icons-cell .toolbar-section:first-child {
+.locations-cell .toolbar-section:first-child {
   margin-top: 0;
   padding-top: 0;
 }
 
 /* Remove any spacing from the last section */
-.icons-cell .toolbar-section:last-child {
+.locations-cell .toolbar-section:last-child {
   margin-bottom: 0;
   padding-bottom: 0;
 }
@@ -109,7 +90,7 @@
 }
 
 /* Add top spacing to categories starting from 2nd one - more specific targeting */
-.icons-cell .toolbar-section:not(:first-child) {
+.locations-cell .toolbar-section:not(:first-child) {
   margin-top: 0px !important; /* Remove gaps - lines handle spacing */
 }
 
@@ -133,11 +114,10 @@
   box-sizing: border-box !important;
 }
 
-/* Right column separators - adjust margins for inherited grid gap */
-.locations-cell .section-separator,
-.single-column-grid .section-separator {
-  width: 42px !important; /* Match right column button width */
-  margin: 4px 0 !important; /* 4px + 2px gap = 6px total for right column */  
+/* Narrow divider only between location slot strip and media row (not tool bands inside shell) */
+.locations-cell .single-column-grid > .section-separator {
+  width: 42px !important;
+  margin: 4px 0 !important;
 }
 
 /* Divider between quick-slot scenes and media: only when at least one scene slot is shown */
@@ -151,7 +131,7 @@
   padding-top: 0;
 }
 
-/* Tool Grid - 2x2 layout */
+/* Tool Grid - default 2-column strip (legacy sections); main toolbar uses .touch-toolbar-tool-grid */
 .tool-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -160,6 +140,107 @@
   align-self: flex-start;
   margin: 0;
   padding: 0;
+}
+
+/* Map / drawing panels (modular: map-only on right; drawing docked in left column) */
+.toolbar-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: calc(2 * var(--touch-toolbar-icon-cell, 44px) + var(--touch-toolbar-icon-gap, 6px));
+  box-sizing: border-box;
+}
+
+.toolbar-panel--drawing-tools {
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 1px solid rgba(17, 17, 17, 0.14);
+}
+
+.touch-telestration-host-modular-left .touch-toolbar-drawing-dock {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-inner.toolbar-modular-context-inner--variations-only .touch-toolbar-drawing-dock {
+  display: none !important;
+}
+
+/* Classic: map + drawing stacked in one section beside map */
+html:not(.touch-toolbar-layout-modular) #telestration-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.toolbar-panel__label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(17, 17, 17, 0.55);
+  margin: 0 0 6px;
+  width: 100%;
+  text-align: center;
+  line-height: 1.2;
+  user-select: none;
+}
+
+.tool-grid.touch-toolbar-tool-grid {
+  --touch-toolbar-icon-gap: 6px;
+  --touch-toolbar-icon-cell: 44px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, var(--touch-toolbar-icon-cell)));
+  gap: var(--touch-toolbar-icon-gap);
+  max-width: calc(2 * var(--touch-toolbar-icon-cell) + var(--touch-toolbar-icon-gap));
+  width: max-content;
+  box-sizing: border-box;
+  align-self: center;
+  justify-items: center;
+}
+
+.tool-grid.tool-grid--map-icons-11x2 {
+  grid-template-rows: repeat(11, minmax(0, auto));
+}
+
+/* Modular: zoom +/- stay in DOM for relocate only (no toolbar zoom buttons). */
+html.touch-toolbar-layout-modular #touch-zoom-host-modular.touch-zoom-host-modular--offscreen {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  clip-path: inset(50%) !important;
+  border: 0 !important;
+  pointer-events: none !important;
+}
+
+.tool-grid.tool-grid--telestration-2x5 {
+  grid-template-rows: repeat(5, minmax(0, auto));
+}
+
+/* Classic layout: strip beside map */
+html:not(.touch-toolbar-layout-modular) .locations-cell .tool-grid.touch-toolbar-tool-grid {
+  max-width: calc(2 * var(--touch-toolbar-icon-cell) + var(--touch-toolbar-icon-gap));
+}
+
+.toolbar-section--scene-panel {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.toolbar-scene-panel-btn {
+  border-radius: 14px !important;
 }
 
 /* Single Column Grid - better button spacing */
@@ -173,7 +254,7 @@
 }
 
 /* Align single-column label/emoji with left column (not slot grid — that needs real height or media row overlaps). */
-.single-column-grid > :first-child:not(button):not(.tool-row):not(.location-slot-buttons) {
+.single-column-grid > :first-child:not(button):not(.tool-row):not(.location-slot-buttons):not(.toolbar-modular-shell) {
   line-height: 18px;
   height: 18px;
   font-size: 18px;
@@ -299,7 +380,7 @@
   transition: transform 0.15s ease-out;
 }
 
-/* Clear/Delete button - red color */
+/* Clear/Delete — legacy #clear-all only if present in DOM */
 #clear-all {
   color: #dc2626 !important; /* Red text color - SVG inherits via currentColor */
 }
@@ -331,6 +412,15 @@
   height: 36px !important;
   stroke: none;
   fill: currentColor;
+}
+
+/* Toolbar icons from assets/icon_svgs (loaded as <img>, not inline SVG) */
+.tool-btn .icon img.touch-toolbar-icon-img {
+  width: 36px;
+  height: 36px;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
 }
 
 .tool-btn:disabled {
@@ -513,6 +603,13 @@
 
 /* ===== COLOR PICKER CONTAINER ===== */
 
+/* Modular layout: colours live in .toolbar-modular-palette — hide legacy vertical strip */
+html.touch-toolbar-layout-modular #color-picker {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 /* Color Picker Container - positioned to the left of toolbar */
 .color-picker-container {
   position: absolute;
@@ -597,13 +694,15 @@
   z-index: 2001; /* Above toolbar */
   transform: translateX(0);
   transition: transform 0.1s ease-out;
-  touch-action: none;
+  touch-action: manipulation;
   user-select: none;
-  pointer-events: auto;
+  /* Shell must not steal map taps outside the frosted card (flex sizing quirks). */
+  pointer-events: none;
 }
 
 /* Flag Picker Panel - follows toolbar section pattern */
 .flag-picker-panel {
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -617,6 +716,18 @@
   opacity: 1;
 }
 
+.flag-picker-panel__label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(17, 17, 17, 0.72);
+  margin: 0 0 4px;
+  text-align: center;
+  width: 100%;
+  line-height: 1.2;
+}
+
 /* Flag Grid - single column layout for separate panel */
 .flag-grid {
   display: flex;
@@ -626,10 +737,10 @@
   justify-content: flex-start;
 }
 
-/* Flag Buttons — 36×28 (width matches picker column; shorter than radar/vessel cells) */
+/* Flag Buttons — square cell for animated WebP sprite thumb */
 .flag-btn {
   width: 36px;
-  height: 28px;
+  height: 36px;
   padding: 0;
   margin: 0;
   box-sizing: border-box;
@@ -638,6 +749,8 @@
   cursor: pointer;
   transition: all 0.2s ease-in-out;
   position: relative;
+  overflow: hidden;
+  /* Sprite thumbs use their own background on .flag-btn-thumb — avoid cover/center fighting JS */
   background-size: cover !important;
   background-position: center !important;
   opacity: 0.45; /* Reduced opacity for unselected state */
@@ -659,6 +772,36 @@
   display: inline-block;
   line-height: 0;
   transform: translateY(-1px);
+}
+
+.flag-btn .flag-btn-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 3px;
+  display: block;
+  pointer-events: none;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.flag-btn .flag-btn-thumb--sprite {
+  object-fit: unset;
+  background-clip: padding-box;
+  /* Background-only divs have no intrinsic size: without fixed box, grid/flex can collapse to thin strips */
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  min-height: 32px !important;
+  max-width: 32px !important;
+  max-height: 32px !important;
+  flex: 0 0 auto !important;
+  align-self: center !important;
+  justify-self: center !important;
+}
+
+.flag-btn:has(.flag-btn-thumb--sprite) {
+  background-size: auto !important;
+  background-position: left top !important;
 }
 
 /* Selected flag state - BLACK BACKGROUND */
@@ -791,139 +934,13 @@
   transform: scale(1.05);
 }
 
-/* ===== VESSEL PICKER CONTAINER ===== */
-.vessel-picker-container {
-  position: absolute;
-  top: 30px;
-  left: 29px;
-  z-index: 2001;
-  transform: translateX(0);
-  transition: transform 0.1s ease-out;
-  touch-action: none;
-  user-select: none;
-  pointer-events: auto;
-}
-
-.vessel-picker-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-bottom: 5px;
-  align-items: center;
-  background: rgba(255, 255, 255, 0.4);
-  border: 1.5px solid #111;
-  border-radius: 0;
-  padding: 6px;
-  backdrop-filter: blur(3px);
-  opacity: 1;
-}
-
-.vessel-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  align-items: center;
-  justify-content: flex-start;
-}
-
-.vessel-btn {
-  width: 36px;
-  height: 36px;
-  border: 0.5px solid #333;
-  border-radius: 4px;
-  cursor: pointer;
-  transition: opacity 0.2s ease-in-out, transform 0.2s ease-in-out;
-  position: relative;
-  opacity: 0.28;
-  background-position: center !important;
-  background-repeat: no-repeat !important;
-  background-size: contain !important;
-  background-origin: content-box;
-  background-color: rgba(255, 255, 255, 0.12);
-  box-sizing: border-box;
-  padding: 1px;
-}
-
-#vessel-war {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/1v_war.svg');
-}
-
-#vessel-cargo {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/2v_cargo.svg');
-}
-
-#vessel-oil {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/3v_oil.svg');
-}
-
-#vessel-jetcarrier {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/4v_jetcarrier.svg');
-}
-
-#vessel-navyboat {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/5v_navyboat.svg');
-}
-
-/* Selected: black fill + black 1px outline; white glyph via ::after invert (border not filtered). */
-.vessel-btn.selected {
-  background-color: #000 !important;
-  background-image: none !important;
-  border: 1px solid #000;
-  filter: none;
-  -webkit-filter: none;
-  transform: scale(1.08);
-  box-shadow: none;
-  opacity: 1;
-}
-
-.vessel-btn.selected::after {
-  content: '';
-  position: absolute;
-  left: 2px;
-  top: 2px;
-  right: 2px;
-  bottom: 2px;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: contain;
-  filter: invert(1);
-  -webkit-filter: invert(1);
-  pointer-events: none;
-  z-index: 1;
-}
-
-#vessel-war.vessel-btn.selected::after {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/1v_war.svg');
-}
-
-#vessel-cargo.vessel-btn.selected::after {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/2v_cargo.svg');
-}
-
-#vessel-oil.vessel-btn.selected::after {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/3v_oil.svg');
-}
-
-#vessel-jetcarrier.vessel-btn.selected::after {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/4v_jetcarrier.svg');
-}
-
-#vessel-navyboat.vessel-btn.selected::after {
-  background-image: url('../../assets/toolbar_icons/4_pathanimmarkers/4_vessels/5v_navyboat.svg');
-}
-
-.vessel-btn:not(.selected):hover {
-  opacity: 0.48;
-  transform: scale(1.04);
-}
-
 /* ===== ZOOM CONTROLS CONTAINER ===== */
 
-/* Zoom Controls Container - positioned at bottom-left of toolbar */
+/* Zoom Controls Container — fixed + JS (viewport coords) so it works nested inside toolbar DOM */
 .zoom-controls-container {
-  position: absolute;
-  top: 18px; /* Will be updated by JavaScript to align with toolbar bottom */
-  left: 29px; /* Will be updated by JavaScript to be 1px left of toolbar */
+  position: fixed;
+  top: 18px; /* Updated by JavaScript to align with toolbar bottom */
+  left: 29px; /* Updated by JavaScript to sit just left of toolbar (classic) */
   z-index: 2001; /* Above toolbar */
   transform: translateX(0);
   transition: transform 0.1s ease-out;
@@ -933,6 +950,92 @@
   display: block;
   /* Hidden until updateZoomControlsPosition() runs (async init used to paint wrong placeholder top/left). */
   visibility: hidden;
+}
+
+/* Classic: zero-size anchor so fixed zoom does not affect layout */
+.touch-zoom-host-classic {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.touch-zoom-host-classic #zoom-controls {
+  pointer-events: auto;
+}
+
+/* Classic: in-flow zoom slot is unused (zoom lives in fixed classic host) */
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-zoom-sep {
+  display: none !important;
+}
+
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-zoom-inline-host {
+  display: none !important;
+}
+
+/* Modular: +/− inside bottom of tools card (same frosted panel as icons) */
+html.touch-toolbar-layout-modular .toolbar-modular-zoom-inline-host {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  max-width: var(--touch-modular-inline-width);
+  align-self: center;
+  margin: 0;
+  padding: 0;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-zoom-inline-host .zoom-controls-container {
+  position: static !important;
+  left: auto !important;
+  top: auto !important;
+  transform: none;
+  z-index: auto;
+  visibility: visible !important;
+  touch-action: manipulation;
+  display: flex;
+  justify-content: center;
+  width: auto;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-zoom-inline-host .zoom-controls-panel {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-zoom-inline-host .zoom-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--touch-draw-grid-gap, 4px);
+  align-items: center;
+  justify-items: center;
+  width: var(--touch-modular-inline-width);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-zoom-inline-host .zoom-btn {
+  width: var(--touch-draw-grid-cell, 40px);
+  height: var(--touch-draw-grid-cell, 40px);
+  min-height: var(--touch-draw-grid-cell, 40px);
+  border-radius: 999px;
+  border: none !important;
+  background: transparent;
+  font-size: 20px;
+  font-weight: 500;
+  color: #111;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-zoom-sep {
+  width: var(--touch-modular-inline-width) !important;
+  align-self: center;
+  margin: var(--touch-modular-module-gap) 0 !important;
 }
 /* Scene + Preset strip: positioned with zoom; hidden until JS sets coordinates */
 #settings-controls {
@@ -1039,3 +1142,1460 @@
   letter-spacing: 0.04em;
 }
 
+/* ── Classic: modular wrappers are invisible (preserve original table layout) ── */
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-shell {
+  display: contents;
+}
+
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-palette {
+  display: none !important;
+}
+
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-center {
+  display: contents;
+}
+
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-tabs {
+  display: none !important;
+}
+
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-sections {
+  display: contents;
+}
+
+/* Classic: third column (modular context) is not part of the layout */
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-context-cell {
+  display: none !important;
+}
+
+/* ── Modular layout: separate floating panels (context | tools | scenes) — docked right ── */
+html.touch-toolbar-layout-modular {
+  /* Brand accent: Live Data / Drawing tabs + selected map marker tools */
+  --touch-accent: #8a1538; /* = #8A1538 */
+  --touch-accent-rgb: 138, 21, 56;
+  /* Glass: warm off-white, reference strip */
+  --touch-modular-panel-bg: rgba(252, 249, 245, 0.52);
+  --touch-modular-panel-border: 1px solid rgba(255, 255, 255, 0.5);
+  --touch-modular-panel-shadow: 0 14px 44px rgba(0, 0, 0, 0.11), 0 4px 14px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(17, 17, 17, 0.05);
+  --touch-modular-panel-radius: 32px;
+  --touch-modular-panel-blur: saturate(1.28) blur(26px);
+  --touch-modular-stack-gap: 20px;
+  /* Tighter rhythm: main column, drawing column, docked pickers (plain glyphs, smaller cells) */
+  --touch-draw-grid-cell: 40px;
+  --touch-draw-grid-gap: 4px;
+  /* Left palette strip: 2 cols + gap */
+  --touch-modular-inline-width: calc(2 * var(--touch-draw-grid-cell, 40px) + var(--touch-draw-grid-gap, 4px));
+  /* Main toolbar: 11 rows × 2 icon columns (Figma vertical strip) */
+  --touch-toolbar-icon-cell: 44px;
+  --touch-toolbar-icon-gap: 6px;
+  --touch-modular-tools-track-width: calc(2 * var(--touch-toolbar-icon-cell) + var(--touch-toolbar-icon-gap));
+  /* Tools / locations column width from 11×2 grid (+ padding token) */
+  --touch-modular-column-width: calc(var(--touch-modular-tools-track-width) + 48px);
+  /* Scenes card: same track width as marker / map column for visual alignment */
+  --touch-modular-scenes-panel-width: var(--touch-modular-column-width);
+  /* Shared inset + vertical rhythm for context card, tools card, locations card */
+  --touch-modular-module-padding-block: 10px;
+  --touch-modular-module-padding-inline: 12px;
+  --touch-modular-module-padding: var(--touch-modular-module-padding-block) var(--touch-modular-module-padding-inline);
+  --touch-modular-module-gap: 8px;
+}
+
+html.touch-toolbar-layout-modular #broadcast-toolbar {
+  left: auto !important;
+  right: 16px;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  /* One dock: frosted chrome lives on .toolbar-table below */
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  cursor: default;
+  touch-action: manipulation;
+}
+
+html.touch-toolbar-layout-modular #broadcast-toolbar::after {
+  display: none;
+}
+
+/* Outer table is only a flex row — each column is its own frosted card (not one joined panel). */
+html.touch-toolbar-layout-modular #broadcast-toolbar .toolbar-table {
+  display: block;
+  width: max-content;
+  max-width: min(100vw - 24px, 960px);
+  box-sizing: border-box;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  overflow: visible;
+}
+
+html.touch-toolbar-layout-modular #broadcast-toolbar .toolbar-table tbody,
+html.touch-toolbar-layout-modular #broadcast-toolbar .toolbar-table tr {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 18px;
+}
+
+/* Telestration column (colours + drawing): its own glass card when open */
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell.toolbar-modular-context-cell--open {
+  flex-grow: 0;
+  flex-shrink: 0;
+  flex-basis: var(--touch-modular-column-width);
+  width: var(--touch-modular-column-width);
+  min-width: var(--touch-modular-column-width);
+  max-width: var(--touch-modular-column-width);
+  margin: 0 !important;
+  box-sizing: border-box;
+  align-self: flex-start;
+  background: var(--touch-modular-panel-bg);
+  backdrop-filter: var(--touch-modular-panel-blur);
+  -webkit-backdrop-filter: var(--touch-modular-panel-blur);
+  border-radius: var(--touch-modular-panel-radius);
+  border: var(--touch-modular-panel-border);
+  box-shadow: var(--touch-modular-panel-shadow);
+  padding: var(--touch-modular-module-padding) !important;
+  overflow: hidden;
+}
+
+/* Map icons / tabs / zoom: separate glass card from telestration */
+html.touch-toolbar-layout-modular .locations-cell {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: var(--touch-modular-column-width);
+  max-width: 100%;
+  margin: 0 !important;
+  box-sizing: border-box;
+  align-self: flex-start;
+  background: var(--touch-modular-panel-bg) !important;
+  backdrop-filter: var(--touch-modular-panel-blur);
+  -webkit-backdrop-filter: var(--touch-modular-panel-blur);
+  border-radius: var(--touch-modular-panel-radius);
+  border: var(--touch-modular-panel-border);
+  box-shadow: var(--touch-modular-panel-shadow);
+  padding: var(--touch-modular-module-padding) !important;
+  overflow: hidden;
+}
+
+/* Modular: hide ON AIR / OFFLINE badge (broadcast mode still toggles on body for logic). */
+html.touch-toolbar-layout-modular #broadcast-mode-badge {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* Classic: third column not used */
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-scenes-cell {
+  display: none !important;
+}
+
+/* Modular: scene quick-slots — same glass + width rhythm as .locations-cell (marker panel) */
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell {
+  flex: 0 0 auto;
+  flex-basis: var(--touch-modular-scenes-panel-width);
+  width: var(--touch-modular-scenes-panel-width);
+  min-width: var(--touch-modular-scenes-panel-width);
+  max-width: var(--touch-modular-scenes-panel-width);
+  margin: 0 !important;
+  box-sizing: border-box;
+  align-self: flex-start;
+  background: var(--touch-modular-panel-bg) !important;
+  backdrop-filter: var(--touch-modular-panel-blur);
+  -webkit-backdrop-filter: var(--touch-modular-panel-blur);
+  border-radius: var(--touch-modular-panel-radius);
+  border: var(--touch-modular-panel-border);
+  box-shadow: var(--touch-modular-panel-shadow);
+  padding: var(--touch-modular-module-padding) !important;
+  overflow: hidden;
+  color: #2a2a2a;
+  color-scheme: only light;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--touch-modular-module-gap);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-inner .toolbar-panel__label--scenes {
+  margin-bottom: 2px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(17, 17, 17, 0.5);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell .location-slot-buttons {
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  align-items: stretch;
+  gap: 8px;
+}
+
+/* Single vertical list (slots 1–6 then 7–12) instead of two side-by-side columns */
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell .location-slot-buttons .location-slot-col {
+  display: contents;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell .location-btn {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  height: auto !important;
+  min-height: 40px !important;
+  max-height: none !important;
+  padding: 10px 10px !important;
+  border-radius: 18px !important;
+  white-space: normal !important;
+  line-height: 1.3 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  text-align: center;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  margin: 0 !important;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  accent-color: var(--touch-accent);
+  /* Neutral chips on warm glass (no system blue) */
+  background: rgba(255, 255, 255, 0.32) !important;
+  color: rgba(17, 17, 17, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+  transform: none !important;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+/* Active scene: same filled burgundy pill as modular Live Data / tab--active */
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell .location-btn.loc-btn--active,
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell .location-btn.active {
+  background: var(--touch-accent) !important;
+  color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 10px rgba(var(--touch-accent-rgb), 0.35) !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell .location-btn:active {
+  transform: scale(0.98) !important;
+  background: rgba(255, 255, 255, 0.42) !important;
+  color: rgba(17, 17, 17, 0.88) !important;
+  border-color: rgba(17, 17, 17, 0.12) !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell .location-btn.loc-btn--active:active,
+html.touch-toolbar-layout-modular .toolbar-modular-scenes-cell .location-btn.active:active {
+  background: rgb(110, 16, 45) !important; /* pressed: slightly darker than --touch-accent */
+  color: #fff !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+/* Scenes / presets / media: fills locations column (same width as other modules) */
+html.touch-toolbar-layout-modular .locations-cell .single-column-grid {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  align-items: center;
+}
+
+/* Inner stack stays flat — frosted chrome is on .locations-cell (map-icons card). */
+html.touch-toolbar-layout-modular .locations-cell .single-column-grid .toolbar-modular-center {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .single-column-grid > .toolbar-modular-shell + .touch-location-slots-host-classic:not(:empty) {
+  margin-top: var(--touch-modular-module-gap);
+}
+
+html.touch-toolbar-layout-modular .touch-location-slots-host-classic:empty {
+  display: none !important;
+  margin: 0 !important;
+  min-height: 0 !important;
+}
+
+/* Scene slots + media: borderless glass chips (match toolbar icons) */
+html.touch-toolbar-layout-modular .locations-cell .location-btn {
+  background: rgba(255, 255, 255, 0.28) !important;
+  border: none !important;
+  border-radius: 14px;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .tool-row .tool-btn,
+html.touch-toolbar-layout-modular .locations-cell .tool-row .media-btn {
+  border: none !important;
+  background: rgba(255, 255, 255, 0.28) !important;
+  border-radius: 14px;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-shell {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* Classic: telestration host is a pass-through so the section stays in the tools column flow */
+html:not(.touch-toolbar-layout-modular) .touch-telestration-host-middle {
+  display: contents;
+}
+
+/* Modular: main 2×11 icon grid lives in the tools column inside this host. */
+html.touch-toolbar-layout-modular .touch-telestration-host-middle {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* Classic only: collapse middle host when it has no section (defensive) */
+html:not(.touch-toolbar-layout-modular) .touch-telestration-host-middle--vacant {
+  display: none !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden;
+  border: none !important;
+}
+
+/* Left contextual column: collapsed until a tool needs it (e.g. telestration draw colour) */
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell {
+  vertical-align: top;
+  flex: 0 0 0;
+  padding: 0 !important;
+  margin: 0 !important;
+  width: 0;
+  min-width: 0;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  border: none;
+  box-sizing: border-box;
+  transition:
+    opacity 0.18s ease,
+    max-width 0.2s ease,
+    flex-basis 0.2s ease;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell.toolbar-modular-context-cell--open {
+  overflow: visible;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-inner {
+  /* Left strip: colour swatches + telestration drawing grid + variation pickers (glass on parent td) */
+  --touch-palette-swatch-size: 24px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  row-gap: var(--touch-modular-module-gap);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-palette {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  align-items: center;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-sizing: border-box;
+}
+
+.toolbar-modular-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 28px);
+  gap: 6px;
+  justify-content: center;
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+/* Same total width as tool column grid; equal columns; gap matches icon rows */
+html.touch-toolbar-layout-modular .toolbar-modular-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--touch-draw-grid-gap, 4px);
+  width: var(--touch-modular-inline-width);
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: var(--touch-draw-grid-gap, 4px) 0;
+  justify-items: center;
+  align-items: center;
+  place-items: center;
+}
+
+.toolbar-modular-swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid rgba(17, 17, 17, 0.22);
+  cursor: pointer;
+  padding: 0;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.toolbar-modular-swatch--black {
+  background: #111;
+}
+
+.toolbar-modular-swatch--white {
+  background: #fff;
+}
+
+.toolbar-modular-swatch--red {
+  background: #e53935;
+}
+
+.toolbar-modular-swatch--yellow {
+  background: #ffcc00;
+}
+
+.toolbar-modular-swatch--maroon {
+  background: #8b1538;
+}
+
+.toolbar-modular-swatch--blue {
+  background: #1e88e5;
+}
+
+/* Light blue (dashed stroke on map) + mint green — same rounded-square shape as other swatches */
+.toolbar-modular-swatch--sky-blue-dashed {
+  background: #b3dfff;
+  border-radius: 50%;
+  border: 2px dashed #1565c0;
+}
+
+.toolbar-modular-swatch--mint-green {
+  background: #8fdf9f;
+  border-radius: 50%;
+  border: 1px solid rgba(17, 17, 17, 0.18);
+}
+
+.toolbar-modular-swatch--selected {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #111;
+}
+
+/* Modular palette: clear “which colour is active” (matches tool-btn.active chip feel) */
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .toolbar-modular-swatch.toolbar-modular-swatch--selected {
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.95),
+    0 0 0 3px rgba(17, 17, 17, 0.5),
+    0 3px 10px rgba(0, 80, 180, 0.16);
+  transform: scale(1.05);
+  z-index: 1;
+  position: relative;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-swatch {
+  width: var(--touch-palette-swatch-size, 24px);
+  height: var(--touch-palette-swatch-size, 24px);
+  min-width: var(--touch-palette-swatch-size, 24px);
+  min-height: var(--touch-palette-swatch-size, 24px);
+  justify-self: center;
+  align-self: center;
+  box-sizing: border-box;
+  border-width: 1px;
+  border-color: rgba(17, 17, 17, 0.14);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-swatch--sky-blue-dashed {
+  border-width: 1.5px;
+  border-style: dashed;
+  border-color: #1565c0;
+  border-radius: 50%;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-swatch--mint-green {
+  border-style: solid;
+  border-color: rgba(17, 17, 17, 0.18);
+  border-radius: 50%;
+}
+
+html.touch-toolbar-layout-modular .touch-telestration-host-modular-left {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+/* Flag / radar / vessel strips docked in the modular column (same card as colours + telestration) */
+html.touch-toolbar-layout-modular .touch-marker-pickers-host-modular {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked {
+  position: relative !important;
+  left: auto !important;
+  top: auto !important;
+  transform: none !important;
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  z-index: 1;
+  box-sizing: border-box;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .flag-picker-panel,
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .radar-picker-panel {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  align-items: stretch;
+  border-radius: 14px;
+  border: 1px solid rgba(17, 17, 17, 0.12);
+  background: rgba(255, 255, 255, 0.35);
+  backdrop-filter: var(--touch-modular-panel-blur);
+  -webkit-backdrop-filter: var(--touch-modular-panel-blur);
+}
+
+/* Same track width as palette + telestration; only the glyphs are drawn smaller inside each cell */
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .flag-grid,
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .radar-grid {
+  display: grid;
+  grid-template-columns: repeat(2, var(--touch-draw-grid-cell, 40px));
+  gap: var(--touch-draw-grid-gap, 4px);
+  width: calc(2 * var(--touch-draw-grid-cell, 40px) + var(--touch-draw-grid-gap, 4px));
+  max-width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+  justify-items: center;
+  align-items: center;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .flag-btn {
+  width: var(--touch-draw-grid-cell, 40px);
+  height: var(--touch-draw-grid-cell, 40px);
+  min-width: var(--touch-draw-grid-cell, 40px);
+  min-height: var(--touch-draw-grid-cell, 40px);
+  font-size: 24px;
+  border: none !important;
+  /* Rounded tile (not a circle) so rectangular flags stay readable */
+  border-radius: 10px;
+  background-color: rgba(255, 255, 255, 0.5) !important;
+  opacity: 1;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .flag-btn.selected {
+  background-color: transparent !important;
+  border: none !important;
+  color: inherit;
+  /* Inset ring: no scale / outer glow — avoids clipping past the white panel */
+  box-shadow: inset 0 0 0 2px rgba(17, 17, 17, 0.42);
+  transform: none;
+  opacity: 1;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .flag-btn .flag-btn-thumb {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: 6px;
+  opacity: 1 !important;
+  display: block;
+  overflow: hidden;
+}
+
+/* WebP sprite: do not use % height — min-height:0 + no intrinsic content collapses the strip */
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .flag-btn .flag-btn-thumb--sprite {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  max-width: 40px !important;
+  max-height: 40px !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .flag-btn:not(.selected) {
+  opacity: 0.88;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .radar-btn {
+  width: var(--touch-draw-grid-cell, 40px);
+  height: var(--touch-draw-grid-cell, 40px);
+}
+
+/* Match green/red: same ring weight, no global black halo on ::after; selection ring on the button */
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .radar-btn:not(.selected) {
+  opacity: 0.42;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .radar-btn.selected {
+  opacity: 1;
+  transform: none;
+  box-shadow: inset 0 0 0 2px rgba(17, 17, 17, 0.32);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .radar-btn.selected::after {
+  box-shadow: none !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked .radar-btn:not(.selected):hover {
+  opacity: 0.62;
+  transform: none;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked #radar-green::after,
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked #radar-red::after {
+  width: 24px;
+  height: 24px;
+  border-width: 2.5px;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked #radar-green::before,
+html.touch-toolbar-layout-modular .toolbar-modular-picker--docked #radar-red::before {
+  width: 6px;
+  height: 6px;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-inner--variations-only .touch-marker-pickers-host-modular {
+  margin: 0;
+}
+
+/* “Back to Live Data” — only in the left drawing column (see #toolbar-modular-draw-back in index.html) */
+html.touch-toolbar-layout-modular .toolbar-modular-draw-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-modular-inline-width);
+  max-width: 100%;
+  margin: 0 auto;
+  padding: var(--touch-modular-module-padding);
+  box-sizing: border-box;
+  border: 1px solid rgba(17, 17, 17, 0.12);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.35);
+  color: #111;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-inner > .toolbar-modular-draw-back--main {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-draw-back:hover {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-draw-back:active {
+  background: rgba(17, 17, 17, 0.08);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-draw-back__icon {
+  display: block;
+  opacity: 0.88;
+  flex-shrink: 0;
+}
+
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-draw-back {
+  display: none !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn {
+  background: transparent !important;
+  border: none !important;
+  border-radius: 999px;
+  box-shadow: none !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn:hover {
+  background: transparent !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn:hover .icon svg,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn:hover .icon img.touch-toolbar-icon-img {
+  transform: scale(1.05);
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.2));
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn.active {
+  background: transparent !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn.active .icon svg,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn.active .icon img.touch-toolbar-icon-img {
+  transform: scale(1.1);
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.28));
+}
+
+/* Toolbar SVGs from assets/icon_svgs are fill-based (Figma); do not force stroke-only hollow styles or icons disappear. */
+#tool-circle_hollow .icon svg,
+#tool-square_hollow .icon svg,
+#tool-circle_solid .icon svg,
+#tool-square .icon svg {
+  fill: currentColor !important;
+  stroke: none !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-center {
+  display: flex;
+  flex-direction: column;
+  gap: var(--touch-modular-module-gap);
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--touch-modular-module-padding);
+  margin: 0;
+  background: var(--touch-modular-panel-bg);
+  backdrop-filter: var(--touch-modular-panel-blur);
+  -webkit-backdrop-filter: var(--touch-modular-panel-blur);
+  border-radius: var(--touch-modular-panel-radius);
+  border: var(--touch-modular-panel-border);
+  box-shadow: var(--touch-modular-panel-shadow);
+}
+
+/* Frosted chrome is on .locations-cell; avoid double glass inside the map-icons card */
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-center {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 0 var(--touch-modular-module-padding-inline) !important;
+  box-sizing: border-box;
+}
+
+.toolbar-modular-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #111;
+}
+
+/* Modular: Live Data / Drawing stacked (reference layout) */
+html.touch-toolbar-layout-modular .toolbar-modular-tabs {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  align-self: center;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  gap: var(--touch-modular-module-gap);
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-tab {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: center;
+  border-radius: 16px;
+  line-height: 1.25;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-tabs button.toolbar-modular-tab {
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.toolbar-modular-tab--muted {
+  opacity: 0.42;
+  padding: 4px 6px;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-tab--muted {
+  opacity: 1;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #2a2a2a;
+}
+
+/* Live Data modal toggle + muted Drawing tab: accent (SVGs use stroke="currentColor") */
+html.touch-toolbar-layout-modular .toolbar-modular-live-data-toggle,
+html.touch-toolbar-layout-modular .toolbar-modular-tab.toolbar-modular-tab--muted.toolbar-modular-tab--drawing {
+  color: var(--touch-accent);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-live-data-toggle .toolbar-modular-tab__chev,
+html.touch-toolbar-layout-modular .toolbar-modular-tab.toolbar-modular-tab--muted.toolbar-modular-tab--drawing .toolbar-modular-tab__pencil {
+  stroke: currentColor;
+  color: inherit;
+}
+
+/* « Live Data » control (opens modal; not a tab) */
+html.touch-toolbar-layout-modular .toolbar-modular-live-data-toggle {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  text-align: center;
+  border-radius: 16px;
+  line-height: 1.25;
+  padding: 9px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.32);
+  color: var(--touch-accent);
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-live-data-toggle:hover {
+  background: rgba(255, 255, 255, 0.42);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-live-data-toggle.toolbar-modular-live-data-toggle--open {
+  background: var(--touch-accent);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  border-radius: 18px;
+  box-shadow: 0 2px 10px rgba(var(--touch-accent-rgb), 0.35);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-live-data-toggle.toolbar-modular-live-data-toggle--open .toolbar-modular-tab__chev {
+  stroke: #fff;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-live-data-toggle.toolbar-modular-live-data-toggle--open .toolbar-modular-tab__label {
+  color: #fff;
+}
+
+html:not(.touch-toolbar-layout-modular) .toolbar-modular-live-data-toggle {
+  display: none;
+}
+
+html:not(.touch-toolbar-layout-modular) #touch-live-data-modal {
+  display: none !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-tab__inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-tab__inner--drawing {
+  gap: 8px;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-tab__chev {
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-tab__pencil {
+  flex-shrink: 0;
+}
+
+.toolbar-modular-tab--active {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(17, 17, 17, 0.9);
+  color: #fff;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-tab--active {
+  padding: 9px 10px;
+  border-radius: 18px;
+  background: var(--touch-accent);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+}
+
+/* Modular: legacy 2-col strips only — main tool stacks use .touch-toolbar-tool-grid */
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections .tool-grid:not(.touch-toolbar-tool-grid) {
+  grid-template-columns: repeat(2, var(--touch-draw-grid-cell, 40px));
+  gap: var(--touch-draw-grid-gap, 4px);
+  max-width: calc(2 * var(--touch-draw-grid-cell, 40px) + var(--touch-draw-grid-gap, 4px));
+  align-self: center;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections .tool-grid.touch-toolbar-tool-grid,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-grid.touch-toolbar-tool-grid {
+  grid-template-columns: repeat(2, minmax(0, var(--touch-toolbar-icon-cell, 44px)));
+  gap: var(--touch-toolbar-icon-gap, 6px);
+  max-width: var(--touch-modular-tools-track-width);
+  width: max-content;
+  align-self: center;
+  justify-content: center;
+  justify-items: center;
+  margin: 0 auto;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections .toolbar-panel__label,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .toolbar-panel__label {
+  font-size: 9px;
+  color: rgba(17, 17, 17, 0.5);
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections .tool-grid.touch-toolbar-tool-grid .tool-btn.svg-btn,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-grid.touch-toolbar-tool-grid .tool-btn.svg-btn {
+  width: var(--touch-toolbar-icon-cell, 44px) !important;
+  height: var(--touch-toolbar-icon-cell, 44px) !important;
+  min-width: var(--touch-toolbar-icon-cell, 44px) !important;
+  min-height: var(--touch-toolbar-icon-cell, 44px) !important;
+  max-width: var(--touch-toolbar-icon-cell, 44px) !important;
+  max-height: var(--touch-toolbar-icon-cell, 44px) !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections .tool-grid.touch-toolbar-tool-grid .tool-btn.svg-btn .icon,
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections .tool-grid.touch-toolbar-tool-grid .tool-btn.svg-btn .icon img.touch-toolbar-icon-img,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-grid.touch-toolbar-tool-grid .tool-btn.svg-btn .icon,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-grid.touch-toolbar-tool-grid .tool-btn.svg-btn .icon img.touch-toolbar-icon-img {
+  width: 34px !important;
+  height: 34px !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn {
+  width: var(--touch-draw-grid-cell, 40px) !important;
+  height: var(--touch-draw-grid-cell, 40px) !important;
+  min-width: var(--touch-draw-grid-cell, 40px) !important;
+  min-height: var(--touch-draw-grid-cell, 40px) !important;
+  max-width: var(--touch-draw-grid-cell, 40px) !important;
+  max-height: var(--touch-draw-grid-cell, 40px) !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 999px;
+  box-shadow: none !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn .icon {
+  width: 28px;
+  height: 28px;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn .icon svg,
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn .icon img.touch-toolbar-icon-img {
+  width: 28px !important;
+  height: 28px !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn:hover {
+  background: transparent !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn:hover .icon svg,
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn:hover .icon img.touch-toolbar-icon-img,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn:hover .icon svg,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn:hover .icon img.touch-toolbar-icon-img {
+  transform: scale(1.06);
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.2));
+}
+
+/* Active section tools: accent icon/text, no filled chip */
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections .tool-btn.svg-btn.active,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn.active {
+  background: transparent !important;
+  color: var(--touch-accent) !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections .tool-btn.svg-btn.active .icon svg,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn.active .icon svg {
+  transform: scale(1.08);
+  filter: none;
+  fill: currentColor !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections .tool-btn.svg-btn.active .icon img.touch-toolbar-icon-img,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn.active .icon img.touch-toolbar-icon-img {
+  transform: scale(1.08);
+  filter: none;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn:active {
+  background: transparent !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn:active .icon svg,
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn:active .icon img.touch-toolbar-icon-img,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn:active .icon svg,
+html.touch-toolbar-layout-modular .toolbar-modular-context-cell .tool-btn.svg-btn:active .icon img.touch-toolbar-icon-img {
+  transform: scale(1.04);
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .tool-btn.svg-btn:disabled {
+  background: transparent !important;
+  border: none !important;
+  opacity: 0.45;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections #clear-all.active {
+  background: transparent !important;
+  color: var(--touch-accent) !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections #clear-all.active .icon svg {
+  fill: currentColor !important;
+  filter: none;
+  transform: scale(1.08);
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .toolbar-modular-sections #clear-all.active .icon img.touch-toolbar-icon-img {
+  filter: none;
+  transform: scale(1.08);
+}
+
+html:not(.touch-toolbar-layout-modular) #touch-zoom-host-modular {
+  display: none !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+}
+
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-sections {
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+html.touch-toolbar-layout-modular .locations-cell #telestration-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+html.touch-toolbar-layout-modular .locations-cell #touch-toolbar-map-icons {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/*
+ * Map slots use <img> for glyphs — `color` / `fill: currentColor` do not tint them.
+ * ID + !important beats the generic `.tool-btn.svg-btn.active { background: transparent }` chain.
+ */
+html.touch-toolbar-layout-modular .locations-cell #touch-toolbar-map-icons .tool-btn.svg-btn.active {
+  background: rgba(var(--touch-accent-rgb), 0.2) !important;
+  box-shadow: 0 0 0 3px var(--touch-accent) !important;
+  color: var(--touch-accent) !important;
+}
+
+html.touch-toolbar-layout-modular .locations-cell #touch-toolbar-map-icons .tool-btn.svg-btn.active .icon img.touch-toolbar-icon-img {
+  opacity: 1;
+  filter: drop-shadow(0 0 1px rgba(var(--touch-accent-rgb), 0.85)) drop-shadow(0 1px 3px rgba(var(--touch-accent-rgb), 0.45));
+}
+
+/* map-svg-01 / map-svg-22: zoom (not placement); same press affordance as floating zoom buttons */
+html.touch-toolbar-layout-modular .locations-cell #touch-toolbar-map-icons .tool-btn.tool-btn--map-zoom.touch-pressed,
+html.touch-toolbar-layout-modular .locations-cell #touch-toolbar-map-icons .tool-btn.tool-btn--map-utility.touch-pressed {
+  opacity: 0.88;
+  transform: scale(0.96);
+}
+
+/* Equal row stride + uniform gap so the 11×2 map grid lines up cleanly */
+html.touch-toolbar-layout-modular .locations-cell .tool-grid.tool-grid--map-icons-11x2 {
+  grid-template-rows: repeat(11, var(--touch-toolbar-icon-cell));
+  row-gap: var(--touch-toolbar-icon-gap);
+  column-gap: var(--touch-toolbar-icon-gap);
+}
+
+/* Keep two-column tool grids in modular (matches reference layout). */
+html.touch-toolbar-layout-modular .locations-cell .toolbar-modular-shell .section-separator {
+  width: calc(2 * var(--touch-draw-grid-cell, 40px) + var(--touch-draw-grid-gap, 4px)) !important;
+  max-width: none;
+  margin: var(--touch-modular-module-gap) 0 !important;
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-zoom-inline-host .zoom-btn:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+html.touch-toolbar-layout-modular .toolbar-modular-zoom-inline-host .zoom-btn:active,
+html.touch-toolbar-layout-modular .toolbar-modular-zoom-inline-host .zoom-btn.touch-pressed {
+  background: rgba(17, 17, 17, 0.2);
+  color: #111;
+}
+
+/* ── Live Data side panel (non-modal: no full-screen dim; map + toolbar stay active) ───────── */
+.touch-live-data-modal {
+  position: fixed;
+  inset: 0;
+  /* Below toolbar / floating pickers so marker column and map stay fully interactive */
+  z-index: 1990;
+  display: none;
+  align-items: center;
+  justify-content: flex-start;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+/* Dock beside the modular marker stack (right); precise inset from #broadcast-toolbar via JS. */
+html.touch-toolbar-layout-modular .touch-live-data-modal {
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.touch-live-data-modal.touch-live-data-modal--open {
+  display: flex;
+  pointer-events: none;
+}
+
+.touch-live-data-modal__backdrop {
+  display: none;
+}
+
+.touch-live-data-modal__sheet {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+  width: min(360px, calc(100vw - 24px));
+  max-width: 100%;
+  max-height: min(640px, calc(100vh - 32px));
+  max-height: min(640px, calc(100dvh - 32px));
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-radius: var(--touch-modular-panel-radius, 28px);
+  background: var(--touch-modular-panel-bg, rgba(252, 249, 245, 0.55));
+  border: var(--touch-modular-panel-border, 1px solid rgba(255, 255, 255, 0.5));
+  box-shadow: var(
+    --touch-modular-panel-shadow,
+    0 14px 44px rgba(0, 0, 0, 0.12),
+    0 0 0 1px rgba(17, 17, 17, 0.06)
+  );
+  backdrop-filter: var(--touch-modular-panel-blur, saturate(1.28) blur(26px));
+  -webkit-backdrop-filter: var(--touch-modular-panel-blur, saturate(1.28) blur(26px));
+  overflow: hidden;
+  margin-right: 0;
+}
+
+.touch-live-data-modal__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 16px 10px;
+  border-bottom: 1px solid rgba(17, 17, 17, 0.08);
+}
+
+.touch-live-data-modal__header-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.touch-live-data-modal__title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #111;
+}
+
+.touch-live-data-modal__title-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  vertical-align: middle;
+  border-radius: 8px;
+  background: rgba(17, 17, 17, 0.1);
+  color: rgba(17, 17, 17, 0.55);
+}
+
+.touch-live-data-modal__live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #0d5c2d;
+  background: rgba(46, 204, 113, 0.2);
+  border: 1px solid rgba(39, 174, 96, 0.45);
+}
+
+.touch-live-data-modal__live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #27ae60;
+  box-shadow: 0 0 0 2px rgba(39, 174, 96, 0.35);
+}
+
+.touch-live-data-modal__close {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  margin: -4px -6px 0 0;
+  border: none;
+  border-radius: 12px;
+  font-size: 1.35rem;
+  line-height: 1;
+  color: rgba(17, 17, 17, 0.55);
+  background: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+}
+
+.touch-live-data-modal__close:hover {
+  background: rgba(255, 255, 255, 0.55);
+  color: #111;
+}
+
+.touch-live-data-modal__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px 12px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.touch-live-data-modal__section {
+  margin-bottom: 16px;
+}
+
+.touch-live-data-modal__section-title {
+  margin: 0 0 8px;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(17, 17, 17, 0.55);
+}
+
+.touch-live-data-modal__section-hint {
+  margin: -4px 0 10px;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: rgba(17, 17, 17, 0.48);
+}
+
+.touch-live-data-modal__check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.35);
+  border: 1px solid rgba(17, 17, 17, 0.06);
+  cursor: pointer;
+  font: inherit;
+  color: #111;
+}
+
+.touch-live-data-modal__cb {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--touch-accent, #8a1538);
+  cursor: pointer;
+}
+
+.touch-live-data-modal__check-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.touch-live-data-modal__live-tag {
+  flex-shrink: 0;
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: rgba(17, 17, 17, 0.38);
+}
+
+.touch-live-data-modal__news-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.touch-live-data-modal__news-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(17, 17, 17, 0.06);
+  background: rgba(255, 255, 255, 0.28);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-align: left;
+  color: #111;
+  cursor: pointer;
+}
+
+.touch-live-data-modal__news-row--on {
+  background: rgba(var(--touch-accent-rgb), 0.08);
+  border-color: rgba(var(--touch-accent-rgb), 0.22);
+}
+
+.touch-live-data-modal__news-badge {
+  flex-shrink: 0;
+  min-width: 26px;
+  padding: 3px 7px;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-align: center;
+  color: #fff;
+  background: #e74c3c;
+}
+
+.touch-live-data-modal__geo-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(17, 17, 17, 0.06);
+  background: rgba(255, 255, 255, 0.28);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-align: left;
+  color: #111;
+  cursor: pointer;
+}
+
+.touch-live-data-modal__geo-row[aria-pressed='true'] {
+  background: rgba(var(--touch-accent-rgb), 0.08);
+  border-color: rgba(var(--touch-accent-rgb), 0.22);
+}
+
+.touch-live-data-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid rgba(17, 17, 17, 0.08);
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.touch-live-data-modal__footer-count {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: rgba(17, 17, 17, 0.55);
+}
+
+.touch-live-data-modal__clear-all {
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--touch-accent, #8a1538);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

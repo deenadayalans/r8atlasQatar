@@ -1,0 +1,1331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <base href="/" />
+    <title>TOUCH - Interactive Broadcast Telestration System</title>
+    
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="icon" type="image/x-icon" href="favicon.ico">
+    <link rel="apple-touch-icon" href="favicon.svg">
+    
+    <!-- Local Leaflet Dependencies (prevents tracking prevention issues) -->
+    <link rel="stylesheet" href="src/libs/leaflet/leaflet.css" />
+    <script src="src/libs/leaflet/leaflet.js"></script>
+
+    <!-- Mapbox GL JS — optional backup basemaps (requires internet + token) -->
+    <!-- If no token is configured, only the 3 offline-cached basemaps are shown. -->
+    <link rel="stylesheet" href="src/libs/mapbox-gl/mapbox-gl.css" />
+    <script src="src/libs/mapbox-gl/mapbox-gl.js"></script>
+    <script src="src/libs/mapbox-gl/mapbox-gl-leaflet.js"></script>
+
+    <!-- SMOOTH CURVES: Leaflet.curve plugin for eliminating animation jitter -->
+    <script src="src/js/plugins/leaflet-curve.js"></script>
+    
+    <!-- ANIMATED MARKERS: Leaflet.AnimatedMarker plugin for enhanced path animations -->
+    <script src="src/js/plugins/leaflet-animatedmarker.js"></script>
+    
+    <!-- Country Flag Emoji Polyfill - for Windows Chrome/Edge flag display -->
+    <script type="module" defer>
+      import { polyfillCountryFlagEmojis } from "https://cdn.skypack.dev/country-flag-emoji-polyfill";
+      polyfillCountryFlagEmojis();
+    </script>
+    
+    <!-- Montserrat for country label pills -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700&display=swap" rel="stylesheet">
+    <!-- Core Styles -->
+    <link rel="stylesheet" href="src/css/main.css">
+    <link rel="stylesheet" href="src/css/toolbar.css">
+    <link rel="stylesheet" href="src/css/pathanimations.css">
+    <link rel="stylesheet" href="src/css/media.css">
+    <link rel="stylesheet" href="src/css/telestration.css">
+
+    <!-- Hide toolbar Scene (☰) before first paint if user turned it off (key must match TOUCH_SCENE_TOOLBAR_BTN_LS in debug-panel.js) -->
+    <script>
+    (function () {
+      try {
+        if (localStorage.getItem('touch_show_scene_toolbar_btn') === 'false') {
+          document.documentElement.classList.add('touch-hide-scene-toolbar-btn');
+        }
+        if (localStorage.getItem('touch_toolbar_layout') === 'modular') {
+          document.documentElement.classList.add('touch-toolbar-layout-modular');
+        }
+      } catch (e) {}
+    })();
+    </script>
+    <style>
+      html.touch-hide-scene-toolbar-btn #scene-panel-btn {
+        display: none !important;
+      }
+    </style>
+    
+    <!-- Inline Fullscreen Button Styles -->
+    <style>
+        /* Remove unused fullscreen-active-container class */
+        
+        /* Force toolbars to stay visible above fullscreen map */
+        .fullscreen-mode #broadcast-toolbar {
+            position: fixed !important;
+            z-index: 100000 !important;
+            display: block !important;
+            visibility: visible !important;
+            opacity: 1 !important;
+        }
+
+        /* Dev Tools CSS Removed - All functionality automated */
+        
+        /* Keep fullscreen button visible and clickable */
+        .fullscreen-mode .custom-fullscreen-button {
+            position: fixed !important;
+            z-index: 999999 !important;
+            display: flex !important;
+            visibility: visible !important;
+            opacity: 1 !important;
+        }
+    </style>
+</head>
+<body data-scene-panel="v2">
+    <!-- SCENE PANEL v2 -->
+    <!-- Main Map Container -->
+    <div id="map"></div>
+    
+    <!-- Custom Fullscreen Button (Independent) -->
+    <button id="custom-fullscreen-btn" class="custom-fullscreen-button" aria-label="Toggle fullscreen">
+        <span class="fullscreen-icon">⛶</span>
+    </button>
+    <div id="broadcast-mode-badge" class="broadcast-mode-badge broadcast-mode-badge--onair" aria-live="polite">ON AIR</div>
+    <!-- Locator (world inset + viewport box; ON AIR only; toggle in BASEMAP → label table, onair-minimap.js) -->
+    <div id="onair-minimap-wrap" class="onair-minimap-wrap" hidden aria-label="Locator map">
+      <div class="onair-minimap-inner" role="presentation"></div>
+    </div>
+    <!-- Return to Story Build: Live + power (always on basemap; story hint when active story known — app.js) -->
+    <div id="presentation-exit-bar" class="presentation-exit-bar" hidden aria-label="Return to Story Build">
+      <div id="presentation-exit-story-wrap" class="presentation-exit-bar__story-wrap" hidden>
+        <span id="presentation-exit-story-label" class="presentation-exit-bar__story"></span>
+      </div>
+      <div class="presentation-exit-bar__row">
+        <span class="presentation-exit-bar__live"><span class="presentation-exit-bar__dot" aria-hidden="true"></span>Live</span>
+        <button type="button" id="presentation-exit-btn" class="presentation-exit-bar__power" title="Return to Story Build home" aria-label="Return to Story Build home">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
+        </button>
+      </div>
+    </div>
+    
+    <!-- Label Colour Picker Panel -->
+    <div id="label-colors-panel">
+      <div class="lcp-header">
+        <span>Map Label Colours</span>
+        <button id="label-colors-close">✕</button>
+      </div>
+      <div class="lcp-label-styles-table-wrap">
+        <table class="lcp-label-styles-table" aria-label="Label styles and visibility: show on map, pill, padding, colours by type">
+          <thead>
+            <tr>
+              <th scope="col">Show</th>
+              <th scope="col">Label type</th>
+              <th scope="col">Show pill</th>
+              <th scope="col">Pill padding</th>
+              <th scope="col">Pill color</th>
+              <th scope="col">Text color</th>
+              <th scope="col">Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr data-row="custom">
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-show-custom-labels" class="lcp-tbl-toggle-input" checked title="Show custom labels on map" aria-label="Show custom labels on map" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <th scope="row" title="Custom map labels">Custom</th>
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="scene-custom-label-show-pill" class="lcp-tbl-toggle-input" checked title="Show background pill" aria-label="Custom show pill" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <td>
+                <span class="lcp-tbl-pad">
+                  <label for="scene-custom-label-pill-padding-v" class="lcp-tbl-pad-lbl">V</label>
+                  <input type="range" id="scene-custom-label-pill-padding-v" min="0" max="20" value="2" step="2" class="lcp-size-slider" title="Vertical padding (px)">
+                  <span id="scene-custom-label-pill-padding-v-val" class="lcp-size-val">2px</span>
+                </span>
+                <span class="lcp-tbl-pad">
+                  <label for="scene-custom-label-pill-padding-h" class="lcp-tbl-pad-lbl">H</label>
+                  <input type="range" id="scene-custom-label-pill-padding-h" min="0" max="20" value="10" step="2" class="lcp-size-slider" title="Horizontal padding (px)">
+                  <span id="scene-custom-label-pill-padding-h-val" class="lcp-size-val">10px</span>
+                </span>
+              </td>
+              <td><input type="color" id="scene-custom-label-fill" value="#ffffff" title="Pill color" aria-label="Custom pill color" /></td>
+              <td><input type="color" id="scene-custom-label-text-color" value="#1565C0" title="Text color" aria-label="Custom text color" /></td>
+              <td>
+                <div class="lcp-tbl-size-cell">
+                  <input type="range" id="scene-custom-label-size" min="12" max="48" value="14" step="4" class="lcp-size-slider" title="Font size 12–48 (step 4)" aria-label="Size" />
+                  <span id="scene-custom-label-size-val" class="lcp-size-val">14px</span>
+                </div>
+              </td>
+            </tr>
+            <tr data-row="country">
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-show-country" class="lcp-tbl-toggle-input" checked title="Show country names on map" aria-label="Show country names" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <th scope="row" title="Country names">Country</th>
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-country-show-pill" class="lcp-tbl-toggle-input" checked title="Show pill behind country names" aria-label="Country show pill" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <td>
+                <span class="lcp-tbl-pad">
+                  <label for="lcp-country-pill-padding-v" class="lcp-tbl-pad-lbl">V</label>
+                  <input type="range" id="lcp-country-pill-padding-v" min="0" max="20" value="2" step="2" class="lcp-size-slider" title="Vertical padding (px)">
+                  <span id="lcp-country-pill-padding-v-val" class="lcp-size-val">2px</span>
+                </span>
+                <span class="lcp-tbl-pad">
+                  <label for="lcp-country-pill-padding-h" class="lcp-tbl-pad-lbl">H</label>
+                  <input type="range" id="lcp-country-pill-padding-h" min="0" max="20" value="10" step="2" class="lcp-size-slider" title="Horizontal padding (px)">
+                  <span id="lcp-country-pill-padding-h-val" class="lcp-size-val">10px</span>
+                </span>
+              </td>
+              <td><input type="color" id="lcp-country-pill" value="#000000" title="Pill colour" aria-label="Country pill color" /></td>
+              <td><input type="color" id="lcp-country" value="#ffffff" title="Text colour" aria-label="Country text color" /></td>
+              <td>
+                <div class="lcp-tbl-size-cell">
+                  <input type="range" id="lcp-country-size" min="12" max="48" value="28" step="4" class="lcp-size-slider" title="Label size 12–48 (step 4)">
+                  <span id="lcp-country-size-val" class="lcp-size-val">28px</span>
+                </div>
+              </td>
+            </tr>
+            <tr data-row="capital">
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-show-capitals" class="lcp-tbl-toggle-input" checked title="Show capitals on map" aria-label="Show capitals" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <th scope="row" title="Capital names">Capitals</th>
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-capital-show-pill" class="lcp-tbl-toggle-input" checked title="Show pill behind capital names" aria-label="Capital show pill" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <td>
+                <span class="lcp-tbl-pad">
+                  <label for="lcp-capital-pill-padding-v" class="lcp-tbl-pad-lbl">V</label>
+                  <input type="range" id="lcp-capital-pill-padding-v" min="0" max="20" value="2" step="2" class="lcp-size-slider" title="Vertical padding (px)">
+                  <span id="lcp-capital-pill-padding-v-val" class="lcp-size-val">2px</span>
+                </span>
+                <span class="lcp-tbl-pad">
+                  <label for="lcp-capital-pill-padding-h" class="lcp-tbl-pad-lbl">H</label>
+                  <input type="range" id="lcp-capital-pill-padding-h" min="0" max="20" value="10" step="2" class="lcp-size-slider" title="Horizontal padding (px)">
+                  <span id="lcp-capital-pill-padding-h-val" class="lcp-size-val">10px</span>
+                </span>
+              </td>
+              <td><input type="color" id="lcp-capital-pill" value="#ffffff" title="Pill colour" aria-label="Capital pill color" /></td>
+              <td><input type="color" id="lcp-capital" value="#000000" title="Text colour" aria-label="Capital text color" /></td>
+              <td>
+                <div class="lcp-tbl-size-cell">
+                  <input type="range" id="lcp-capital-size" min="12" max="48" value="20" step="4" class="lcp-size-slider" title="Label size 12–48 (step 4)" aria-label="Capital size" />
+                  <span id="lcp-capital-size-val" class="lcp-size-val">20px</span>
+                </div>
+              </td>
+            </tr>
+            <tr data-row="city">
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-show-cities" class="lcp-tbl-toggle-input" title="Show other cities on map" aria-label="Show cities" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <th scope="row" title="Other city labels">Cities</th>
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-city-show-pill" class="lcp-tbl-toggle-input" checked title="Show pill behind city names" aria-label="City show pill" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <td>
+                <span class="lcp-tbl-pad">
+                  <label for="lcp-city-pill-padding-v" class="lcp-tbl-pad-lbl">V</label>
+                  <input type="range" id="lcp-city-pill-padding-v" min="0" max="20" value="4" step="2" class="lcp-size-slider" title="Vertical padding (px)">
+                  <span id="lcp-city-pill-padding-v-val" class="lcp-size-val">4px</span>
+                </span>
+                <span class="lcp-tbl-pad">
+                  <label for="lcp-city-pill-padding-h" class="lcp-tbl-pad-lbl">H</label>
+                  <input type="range" id="lcp-city-pill-padding-h" min="0" max="20" value="8" step="2" class="lcp-size-slider" title="Horizontal padding (px)">
+                  <span id="lcp-city-pill-padding-h-val" class="lcp-size-val">8px</span>
+                </span>
+              </td>
+              <td><input type="color" id="lcp-city-pill" value="#ffffff" title="Pill colour" aria-label="City pill color" /></td>
+              <td><input type="color" id="lcp-city-color" value="#000000" title="Text colour" aria-label="City text color" /></td>
+              <td>
+                <div class="lcp-tbl-size-cell">
+                  <input type="range" id="lcp-city-size" min="12" max="48" value="16" step="4" class="lcp-size-slider" title="Label size 12–48 (step 4)" aria-label="City size" />
+                  <span id="lcp-city-size-val" class="lcp-size-val">16px</span>
+                </div>
+              </td>
+            </tr>
+            <tr data-row="sea">
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-show-seas" class="lcp-tbl-toggle-input" title="Show sea labels on map" aria-label="Show sea labels" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <th scope="row" title="Sea / ocean labels">Seas</th>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td><input type="color" id="lcp-sea-color" value="#2d6ba3" title="Sea label text colour" aria-label="Sea label colour" /></td>
+              <td>
+                <div class="lcp-tbl-size-cell">
+                  <input type="range" id="lcp-sea-size" min="8" max="48" value="16" step="4" class="lcp-size-slider" title="Label size 8–48 (step 4)" aria-label="Sea size" />
+                  <span id="lcp-sea-size-val" class="lcp-size-val">16px</span>
+                </div>
+              </td>
+            </tr>
+            <tr data-row="borders">
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-show-borders" class="lcp-tbl-toggle-input" checked title="Country boundaries: inland borders and shoreline outline (Mapbox country_boundaries)" aria-label="Show land borders" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <th scope="row" title="Inland + shoreline outline (one ring per country)">Borders</th>
+              <td></td>
+              <td></td>
+              <td><input type="color" id="lcp-border-coastline-color" value="#ffffff" title="Land borders colour" aria-label="Border colour" /></td>
+              <td></td>
+              <td>
+                <div class="lcp-tbl-size-cell">
+                  <input type="range" id="lcp-border-thickness" min="0.5" max="5" step="0.1" value="1.2" class="lcp-size-slider" title="Border line width (0.5–5)" aria-label="Border thickness" />
+                  <span id="lcp-border-thickness-val" class="lcp-size-val">1.2</span>
+                </div>
+              </td>
+            </tr>
+            <tr data-row="coastlines">
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="lcp-show-coastlines" class="lcp-tbl-toggle-input" title="Maritime / coast segments. If Land Borders uses the country overlay, turn Borders off first — otherwise the Coast layer is hidden to avoid double shore lines." aria-label="Show coastlines" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <th scope="row" id="lcp-coast-label" title="Coast/maritime lines. Hidden while Land Borders (country overlay) is on so shores are not drawn twice — turn Borders off to show this layer.">Coast</th>
+              <td colspan="2">
+                <label class="lcp-overview-autohide-lbl" title="Use same colour/width as land borders">
+                  <input type="checkbox" id="lcp-coast-link-borders" checked />
+                  <span id="lcp-coast-link-label">Link to borders</span>
+                </label>
+              </td>
+              <td><input type="color" id="lcp-coastline-color" value="#ffffff" title="Coastline colour" aria-label="Coastline colour" /></td>
+              <td></td>
+              <td>
+                <div class="lcp-tbl-size-cell">
+                  <input type="range" id="lcp-coastline-thickness" min="0.5" max="5" step="0.1" value="1.2" class="lcp-size-slider" title="Coastline width (0.5–5)" aria-label="Coastline thickness" />
+                  <span id="lcp-coastline-thickness-val" class="lcp-size-val">1.2</span>
+                </div>
+              </td>
+            </tr>
+            <tr data-row="onair-overview">
+              <td>
+                <label class="lcp-tbl-toggle">
+                  <input type="checkbox" id="onair-minimap-enabled" class="lcp-tbl-toggle-input" checked title="Show locator map when ON AIR (top corner)" aria-label="Show locator when ON AIR" />
+                  <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                </label>
+              </td>
+              <th scope="row" id="lcp-locator-label">Locator</th>
+              <td colspan="5" class="lcp-overview-inline-cell">
+                <div class="lcp-overview-inline" role="group" aria-label="Locator map options">
+                  <span class="lcp-overview-hint" id="lcp-overview-hint">Small world map in the corner. Orange shows the area the main map is viewing.</span>
+                  <span class="lcp-overview-inline-sep" aria-hidden="true"></span>
+                  <label class="lcp-tbl-toggle lcp-overview-autohide-lbl" title="After you stop panning or zooming the map">
+                    <input type="checkbox" id="onair-overview-autohide" class="lcp-tbl-toggle-input" aria-describedby="onair-overview-autohide-hint" />
+                    <span class="lcp-tbl-toggle-track" aria-hidden="true"><span class="lcp-tbl-toggle-thumb"></span></span>
+                  </label>
+                  <span class="lcp-overview-extra-text" id="lcp-overview-extra-text">Hide after idle</span>
+                  <label class="lcp-overview-sec-wrap" for="onair-overview-autohide-sec">
+                    <span class="lcp-overview-sec-lbl">Sec</span>
+                    <input type="number" id="onair-overview-autohide-sec" class="lcp-overview-sec-input" min="3" max="600" step="1" value="20" inputmode="numeric" title="Seconds without map movement before hiding" aria-label="Idle hide seconds" />
+                  </label>
+                  <span id="onair-overview-autohide-hint" class="lcp-overview-micro-hint">No pan/zoom</span>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <button id="lcp-reset" class="lcp-reset-btn">Reset to defaults</button>
+
+      <!-- Regions + Country/City search: hidden in BASEMAP tab (Scene Maker tab has its own search for fills/cities) -->
+      <div class="lcp-regions-and-search-block" id="lcp-regions-and-search-block">
+        <div class="lcp-divider"></div>
+        <details class="lcp-regions-section" id="lcp-regions-details">
+          <summary class="lcp-regions-toggle">Regions <span class="lcp-region-hint">(filters all labels)</span></summary>
+          <div class="lcp-regions" id="lcp-regions-grid">
+            <!-- populated by JS -->
+          </div>
+        </details>
+
+        <div class="lcp-divider"></div>
+        <div class="lcp-section-label">Countries <span class="lcp-region-hint">(overrides regions)</span></div>
+        <div class="lcp-cntry-search-wrap">
+          <input type="text" id="lcp-cntry-search" placeholder="Search &amp; add country…" class="lcp-cntry-search" autocomplete="off" spellcheck="false">
+          <div id="lcp-cntry-suggestions" class="lcp-cntry-suggestions"></div>
+        </div>
+        <div id="lcp-cntry-chips" class="lcp-cntry-chips"></div>
+
+        <div class="lcp-divider"></div>
+        <div class="lcp-section-label">Cities <span class="lcp-region-hint">(specific cities/towns)</span></div>
+        <div class="lcp-cntry-search-wrap">
+          <input type="text" id="lcp-city-search" placeholder="Search &amp; add city…" class="lcp-cntry-search" autocomplete="off" spellcheck="false">
+          <div id="lcp-city-suggestions" class="lcp-cntry-suggestions"></div>
+        </div>
+        <div id="lcp-city-chips" class="lcp-cntry-chips"></div>
+      </div>
+    </div>
+    
+
+    <!-- Flag Picker Panel - Separate from Toolbar -->
+    <div class="flag-picker-container" id="flag-picker" style="display: none;">
+        <div class="flag-picker-panel">
+            <div class="flag-picker-panel__label" id="flag-picker-panel-label">Flags</div>
+            <div class="flag-grid">
+                <button type="button" class="flag-btn" id="flag-iran" title="Iran" data-flag="iran" aria-label="Iran flag">
+                    <div class="flag-btn-thumb flag-btn-thumb--sprite" aria-hidden="true"></div>
+                </button>
+                <button type="button" class="flag-btn" id="flag-usa" title="USA" data-flag="usa" aria-label="USA flag">
+                    <div class="flag-btn-thumb flag-btn-thumb--sprite" aria-hidden="true"></div>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Radar Picker Panel - Separate from Toolbar -->
+    <div class="radar-picker-container" id="radar-picker" style="display: none;">
+        <div class="radar-picker-panel">
+            <div class="radar-grid">
+                <button class="radar-btn" id="radar-green" title="Green Radar" data-radar="green"></button>
+                <button class="radar-btn" id="radar-red" title="Red Radar" data-radar="red"></button>
+            </div>
+        </div>
+    </div>
+    <!-- Color Picker Panel - shown when drawing tools are active -->
+    <div class="color-picker-container" id="color-picker" style="display: none;">
+        <div class="color-picker-panel">
+            <div class="color-grid">
+                <button class="color-btn" id="color-blue" title="Blue (Dashed)" data-color="#0066ff"></button>
+                <button class="color-btn" id="color-red" title="Red" data-color="#ff0000"></button>
+                <button class="color-btn" id="color-green" title="Green" data-color="#00cc00"></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- POI / Locations Panel (static shell — populated by PoiLayer) -->
+    <div id="poi-panel" class="poi-panel">
+        <div class="poi-header">
+            <span class="poi-title">LOCATIONS</span>
+            <button id="poi-close" class="poi-close-btn">&#x2715;</button>
+        </div>
+        <div id="poi-stories-section">
+            <div class="poi-section-label">SCENES</div>
+            <div id="poi-stories" class="poi-stories"><div class="poi-loading">Loading&#x2026;</div></div>
+        </div>
+        <div class="poi-divider"></div>
+        <div id="poi-types-section">
+            <div class="poi-section-label">TYPE FILTER</div>
+            <div id="poi-types" class="poi-types"></div>
+        </div>
+        <div class="poi-divider"></div>
+        <button id="poi-reload" class="poi-reload-btn">Reload Data</button>
+    </div>
+
+    <!-- Preset Manager Panel -->
+    <div id="pm-panel" class="pm-panel">
+      <div class="pm-header">
+        <span class="pm-title">Scene library</span>
+        <button id="pm-close" class="pm-close-btn">&#x2715;</button>
+      </div>
+      <div id="pm-edit-banner" class="pm-edit-banner" style="display:none">
+        <span id="pm-edit-label" class="pm-edit-label">Editing: —</span>
+        <button id="pm-cancel-edit" class="pm-edit-btn pm-edit-btn--cancel" title="Switch to new scene (clear map and start fresh)">New scene</button>
+      </div>
+      <button
+        type="button"
+        id="pm-logout-btn"
+        class="pm-edit-btn pm-edit-btn--cancel"
+        style="display:none; margin: 6px 0 0; width: 100%;"
+        title="Log out (presets are per account in DB mode)"
+      >Log out</button>
+      <div class="pm-section-label">QUICK SLOTS</div>
+      <div class="pm-add-slot-row">
+        <button type="button" id="pm-add-slot-btn" class="pm-add-slot-btn" title="Add another preset button to the toolbar (max 12)">+ Add preset button</button>
+        <button type="button" id="pm-remove-slot-btn" class="pm-remove-slot-btn" title="Delete the last preset button from the toolbar">- Delete preset button</button>
+        <button type="button" id="pm-clear-slots-btn" class="pm-clear-slots-btn" title="Unassign all scenes from quick slots (back to empty P1–P4). Scenes stay in the library; Home is unchanged.">Clear quick slots</button>
+      </div>
+      <div id="pm-slots" class="pm-slots"></div>
+      <div class="pm-divider"></div>
+      <div class="pm-scene-header">
+        <span class="pm-section-label">SCENE LIBRARY</span>
+      </div>
+      <div id="pm-draft-markers" class="pm-draft-markers"></div>
+      <div id="pm-scenes" class="pm-scenes"><span class="pm-no-scenes">Loading…</span></div>
+    </div>
+
+    <!-- Zoom +/- host (classic: fixed chip next to toolbar; modular: reparented into tools panel bottom) -->
+    <div id="touch-zoom-host-classic" class="touch-zoom-host-classic" aria-hidden="true">
+        <div class="zoom-controls-container" id="zoom-controls">
+            <div class="zoom-controls-panel">
+                <div class="zoom-grid">
+                    <button class="zoom-btn" id="zoom-out" aria-label="Zoom out">−</button>
+                    <button class="zoom-btn" id="zoom-in" aria-label="Zoom in">+</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Floating Toolbar - 2 Column Layout -->
+    <div id="broadcast-toolbar">
+        <table class="toolbar-table">
+            <tr>
+                <!-- Modular only: contextual options (e.g. draw colours), left of tools; hidden in classic layout -->
+                <td class="toolbar-modular-context-cell" id="toolbar-modular-context" aria-hidden="true">
+                    <div class="toolbar-modular-context-inner">
+                        <button type="button" class="toolbar-modular-draw-back toolbar-modular-draw-back--main" id="toolbar-modular-draw-back" aria-label="Close drawing tools, show Live Data" title="Close drawing tools, show Live Data">
+                            <svg class="toolbar-modular-draw-back__icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                        </button>
+                        <aside class="toolbar-modular-palette" id="toolbar-modular-palette" aria-label="Drawing colours">
+                            <div class="toolbar-modular-palette-grid">
+                                <button type="button" class="toolbar-modular-swatch toolbar-modular-swatch--black" title="Black" aria-label="Black" data-touch-swatch="#111111"></button>
+                                <button type="button" class="toolbar-modular-swatch toolbar-modular-swatch--white" title="White" aria-label="White" data-touch-swatch="#ffffff"></button>
+                                <button type="button" class="toolbar-modular-swatch toolbar-modular-swatch--red" title="Red" aria-label="Red" data-touch-trigger="color-red"></button>
+                                <button type="button" class="toolbar-modular-swatch toolbar-modular-swatch--yellow" title="Yellow" aria-label="Yellow" data-touch-swatch="#ffcc00"></button>
+                                <button type="button" class="toolbar-modular-swatch toolbar-modular-swatch--maroon" title="Dark red" aria-label="Dark red" data-touch-swatch="#8b0000"></button>
+                                <button type="button" class="toolbar-modular-swatch toolbar-modular-swatch--blue" title="Blue" aria-label="Blue" data-touch-trigger="color-blue"></button>
+                                <button type="button" class="toolbar-modular-swatch toolbar-modular-swatch--sky-blue-dashed" title="Light blue (dashed line)" aria-label="Light blue dashed" data-touch-swatch="#b3dfff"></button>
+                                <button type="button" class="toolbar-modular-swatch toolbar-modular-swatch--mint-green" title="Green" aria-label="Green" data-touch-swatch="#8fdf9f"></button>
+                            </div>
+                        </aside>
+                        <div id="touch-telestration-host-modular-left" class="touch-telestration-host-modular-left">
+                            <!-- Modular left: telestration drawing tools (docked here beside palette; reparented to map column in classic). -->
+                            <div id="touch-toolbar-drawing-tools" class="toolbar-panel toolbar-panel--drawing-tools touch-toolbar-drawing-dock" aria-label="Drawing and measurement">
+                                <div class="toolbar-panel__label toolbar-panel__label--drawing">Drawing</div>
+                                <div class="tool-grid tool-grid--telestration-2x5 touch-toolbar-tool-grid">
+                                    <button class="tool-btn svg-btn" id="tool-circle_solid" data-tool="circle_solid" aria-label="Solid circle"><div class="icon"></div></button>
+                                    <button class="tool-btn svg-btn" id="tool-circle_hollow" data-tool="circle_hollow" aria-label="Hollow circle"><div class="icon"></div></button>
+                                    <button class="tool-btn svg-btn" id="tool-region" data-tool="region" aria-label="Highlight circle"><div class="icon"></div></button>
+                                    <button class="tool-btn svg-btn" id="tool-square" data-tool="square" aria-label="Solid square"><div class="icon"></div></button>
+                                    <button class="tool-btn svg-btn" id="tool-square_hollow" data-tool="square_hollow" aria-label="Hollow square"><div class="icon"></div></button>
+                                    <button class="tool-btn svg-btn" id="tool-draw" data-tool="draw" aria-label="Draw line"><div class="icon"></div></button>
+                                    <button class="tool-btn svg-btn" id="tool-arrow" data-tool="arrow" aria-label="Arrow"><div class="icon"></div></button>
+                                    <button class="tool-btn svg-btn" id="tool-ruler" data-tool="ruler" aria-label="Measure distance"><div class="icon"></div></button>
+                                    <button class="tool-btn svg-btn" id="tool-polyregion" data-tool="polyregion" aria-label="Draw region shape"><div class="icon"></div></button>
+                                    <button class="tool-btn svg-btn" id="tool-patharrow" data-tool="patharrow" aria-label="Curvy arrow"><div class="icon"></div></button>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="touch-marker-pickers-host-modular" class="touch-marker-pickers-host-modular" aria-hidden="true"></div>
+                    </div>
+                </td>
+                <!-- Locations column: tools + zoom + scene strip + location slots (modular reference: one markers-side stack) -->
+                <td class="locations-cell">
+                    <div class="single-column-grid">
+                        <div class="toolbar-modular-shell">
+                    <div class="toolbar-modular-center">
+                    <div class="toolbar-modular-tabs" role="group" aria-label="Toolbar mode">
+                        <button type="button" class="toolbar-modular-live-data-toggle" id="touch-live-data-modal-toggle" aria-expanded="false" aria-controls="touch-live-data-modal" aria-haspopup="true" title="Show or hide Live Data layers">
+                          <span class="toolbar-modular-tab__inner toolbar-modular-live-data-toggle__inner">
+                            <svg class="toolbar-modular-tab__chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                            <span class="toolbar-modular-tab__label" id="touch-live-data-toggle-label">Live Data</span>
+                          </span>
+                        </button>
+                        <button type="button" class="toolbar-modular-tab toolbar-modular-tab--muted toolbar-modular-tab--drawing" data-toolbar-modular-tab="drawing" role="tab" aria-selected="false">
+                          <span class="toolbar-modular-tab__inner toolbar-modular-tab__inner--drawing">
+                            <span class="toolbar-modular-tab__ar" dir="rtl">الرسم</span>
+                            <svg class="toolbar-modular-tab__pencil" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                          </span>
+                        </button>
+                    </div>
+                    <div class="toolbar-modular-sections">
+                    <!-- 11×2: flag cell = row5 col2 → map-svg-20 (window.TOUCH_FLAG_MAP_SVG_SLOT). Row10 zoom 01/22; row11 undo 12 + trash 11. -->
+                    <div id="touch-telestration-host-middle" class="touch-telestration-host-middle">
+                    <div class="toolbar-section toolbar-section--toolbar-icons" id="telestration-section">
+                        <div id="touch-toolbar-map-icons" class="toolbar-panel toolbar-panel--map-icons" aria-label="Map icons">
+                            <div class="tool-grid tool-grid--map-icons-11x2 touch-toolbar-tool-grid">
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-02" data-map-svg="02" aria-label="Map icon 2"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-03" data-map-svg="03" aria-label="Map icon 3"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-04" data-map-svg="04" aria-label="Map icon 4"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-05" data-map-svg="05" aria-label="Map icon 5"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-06" data-map-svg="06" aria-label="Map icon 6"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-07" data-map-svg="07" aria-label="Map icon 7"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-08" data-map-svg="08" aria-label="Map icon 8"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-09" data-map-svg="09" aria-label="Map icon 9"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-10" data-map-svg="10" aria-label="Map icon 10"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-20" data-map-svg="20" aria-label="Map icon 20"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-21" data-map-svg="21" aria-label="Map icon 21"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-13" data-map-svg="13" aria-label="Map icon 13"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-14" data-map-svg="14" aria-label="Map icon 14"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-15" data-map-svg="15" aria-label="Map icon 15"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-16" data-map-svg="16" aria-label="Map icon 16"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-17" data-map-svg="17" aria-label="Map icon 17"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-18" data-map-svg="18" aria-label="Map icon 18"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-19" data-map-svg="19" aria-label="Map icon 19"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn tool-btn--map-zoom" id="map-svg-01" data-map-svg="01" data-touch-toolbar-zoom="in" aria-label="Zoom in"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn tool-btn--map-zoom" id="map-svg-22" data-map-svg="22" data-touch-toolbar-zoom="out" aria-label="Zoom out"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn tool-btn--map-utility" id="map-svg-12" data-map-svg="12" data-touch-toolbar-action="undo" aria-label="Undo"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn tool-btn--map-utility" id="map-svg-11" data-map-svg="11" data-touch-toolbar-action="clear" aria-label="Clear all drawings"><div class="icon"></div></button>
+                            </div>
+                        </div>
+                    </div>
+                    </div>
+
+                    </div>
+
+                    </div>
+
+                        <div id="touch-location-slots-host-classic" class="touch-location-slots-host-classic">
+                            <div id="location-slot-buttons" class="location-slot-buttons"></div>
+                        </div>
+                        <div class="tool-row">
+                            <!-- Dynamic media buttons will be generated here by MediaManager -->
+                        </div>
+                    </div>
+                </td>
+                <!-- Modular: scene quick-slots (same strip as before, own glass card on the right of map tools) -->
+                <td class="toolbar-modular-scenes-cell" id="toolbar-modular-scenes" aria-hidden="true">
+                    <div class="toolbar-modular-scenes-inner" id="toolbar-modular-scenes-inner">
+                        <div class="toolbar-panel__label toolbar-panel__label--scenes" id="toolbar-modular-scenes-label">SCENES</div>
+                    </div>
+                </td>
+            </tr>
+        </table>
+        <!-- Modular: zoom DOM host for relocate (controls hidden; no zoom buttons on toolbar). -->
+        <div id="touch-zoom-host-modular" class="toolbar-modular-zoom-inline-host touch-zoom-host-modular--offscreen" aria-hidden="true"></div>
+    </div>
+
+    <!-- Live Data: floating modal (opened from marker column « Live Data » control; replaces former Live Data tab panel) -->
+    <div id="touch-live-data-modal" class="touch-live-data-modal" aria-hidden="true">
+        <div class="touch-live-data-modal__backdrop" aria-hidden="true"></div>
+        <div class="touch-live-data-modal__sheet" role="region" aria-labelledby="touch-live-data-modal-title">
+            <header class="touch-live-data-modal__header">
+                <div class="touch-live-data-modal__header-main">
+                    <h2 class="touch-live-data-modal__title" id="touch-live-data-modal-title">Live Data <span class="touch-live-data-modal__title-badge" id="touch-live-data-modal-title-badge">12</span></h2>
+                    <span class="touch-live-data-modal__live-pill" title="Live feeds"><span class="touch-live-data-modal__live-dot" aria-hidden="true"></span>LIVE</span>
+                </div>
+                <button type="button" class="touch-live-data-modal__close" data-touch-live-data-close="1" aria-label="Close Live Data">&times;</button>
+            </header>
+            <div class="touch-live-data-modal__body">
+                <section class="touch-live-data-modal__section" aria-labelledby="touch-live-data-sec-maritime">
+                    <h3 class="touch-live-data-modal__section-title" id="touch-live-data-sec-maritime">Maritime &amp; aviation</h3>
+                    <label class="touch-live-data-modal__check-row">
+                        <input type="checkbox" class="touch-live-data-modal__cb" data-live-data-count />
+                        <span class="touch-live-data-modal__check-label">Nautical chart</span>
+                        <span class="touch-live-data-modal__live-tag">LIVE</span>
+                    </label>
+                    <label class="touch-live-data-modal__check-row">
+                        <input type="checkbox" class="touch-live-data-modal__cb" data-live-data-count checked />
+                        <span class="touch-live-data-modal__check-label">Marine traffic</span>
+                        <span class="touch-live-data-modal__live-tag">LIVE</span>
+                    </label>
+                    <label class="touch-live-data-modal__check-row">
+                        <input type="checkbox" class="touch-live-data-modal__cb" data-live-data-count checked />
+                        <span class="touch-live-data-modal__check-label">Live flights</span>
+                        <span class="touch-live-data-modal__live-tag">LIVE</span>
+                    </label>
+                </section>
+                <section class="touch-live-data-modal__section" aria-labelledby="touch-live-data-sec-news">
+                    <h3 class="touch-live-data-modal__section-title" id="touch-live-data-sec-news">News intelligence</h3>
+                    <p class="touch-live-data-modal__section-hint">Real-time conflict data and hotspot monitoring</p>
+                    <div class="touch-live-data-modal__news-list" id="touch-live-data-news-list">
+                        <button type="button" class="touch-live-data-modal__news-row touch-live-data-modal__news-row--on" data-live-data-count aria-pressed="true"><span class="touch-live-data-modal__news-label">Conflict zones</span><span class="touch-live-data-modal__news-badge">14</span></button>
+                        <button type="button" class="touch-live-data-modal__news-row touch-live-data-modal__news-row--on" data-live-data-count aria-pressed="true"><span class="touch-live-data-modal__news-label">Russia–Ukraine</span><span class="touch-live-data-modal__news-badge">13</span></button>
+                        <button type="button" class="touch-live-data-modal__news-row touch-live-data-modal__news-row--on" data-live-data-count aria-pressed="true"><span class="touch-live-data-modal__news-label">Attacks &amp; strikes</span><span class="touch-live-data-modal__news-badge">10</span></button>
+                        <button type="button" class="touch-live-data-modal__news-row touch-live-data-modal__news-row--on" data-live-data-count aria-pressed="true"><span class="touch-live-data-modal__news-label">China tensions</span><span class="touch-live-data-modal__news-badge">9</span></button>
+                        <button type="button" class="touch-live-data-modal__news-row touch-live-data-modal__news-row--on" data-live-data-count aria-pressed="true"><span class="touch-live-data-modal__news-label">Intel hotspots</span><span class="touch-live-data-modal__news-badge">8</span></button>
+                        <button type="button" class="touch-live-data-modal__news-row touch-live-data-modal__news-row--on" data-live-data-count aria-pressed="true"><span class="touch-live-data-modal__news-label">Iran activity</span><span class="touch-live-data-modal__news-badge">7</span></button>
+                        <button type="button" class="touch-live-data-modal__news-row" data-live-data-count aria-pressed="false"><span class="touch-live-data-modal__news-label">Terror / extremism</span><span class="touch-live-data-modal__news-badge">3</span></button>
+                        <button type="button" class="touch-live-data-modal__news-row" data-live-data-count aria-pressed="false"><span class="touch-live-data-modal__news-label">Sanctions</span><span class="touch-live-data-modal__news-badge">3</span></button>
+                        <button type="button" class="touch-live-data-modal__news-row" data-live-data-count aria-pressed="false"><span class="touch-live-data-modal__news-label">Nuclear</span><span class="touch-live-data-modal__news-badge">2</span></button>
+                    </div>
+                </section>
+                <section class="touch-live-data-modal__section" aria-labelledby="touch-live-data-sec-geo">
+                    <h3 class="touch-live-data-modal__section-title" id="touch-live-data-sec-geo">Geopolitical</h3>
+                    <button type="button" class="touch-live-data-modal__geo-row" data-live-data-count aria-pressed="false">North Korea</button>
+                    <button type="button" class="touch-live-data-modal__geo-row" data-live-data-count aria-pressed="false">Protests</button>
+                    <button type="button" class="touch-live-data-modal__geo-row" data-live-data-count aria-pressed="false">Natural disasters</button>
+                </section>
+            </div>
+            <footer class="touch-live-data-modal__footer">
+                <span class="touch-live-data-modal__footer-count" id="touch-live-data-active-summary">3 of 15 active</span>
+                <button type="button" class="touch-live-data-modal__clear-all" id="touch-live-data-clear-all">Clear all</button>
+            </footer>
+        </div>
+    </div>
+
+    <!-- Config + layout boot immediately after toolbar so modular class, zoom host, and telestration
+         reparent run before the next paint (TOUCH_applyToolbarLayout used to run at end of body when
+         window.app did not exist yet, so syncModularContextPanelFromState never ran — flash of all tools). -->
+    <script src="src/js/config.js"></script>
+    <script>
+    (function () {
+      try {
+        var qs = new URLSearchParams(window.location.search || '');
+        if (qs.get('present') === '1') {
+          sessionStorage.setItem('touch_present_from_home', '1');
+        }
+        if (sessionStorage.getItem('touch_present_from_home') === '1') {
+          document.body.classList.add('touch-presentation-from-home');
+        }
+      } catch (eBoot) {}
+      window.TOUCH_syncModularTelestrationDom = function TOUCH_syncModularTelestrationDom() {
+        try {
+          var modular = document.documentElement.classList.contains('touch-toolbar-layout-modular');
+          var sec = document.getElementById('telestration-section');
+          var left = document.getElementById('touch-telestration-host-modular-left');
+          var middle = document.getElementById('touch-telestration-host-middle');
+          var cell = document.getElementById('toolbar-modular-context');
+          if (!sec || !left || !middle) return;
+
+          /* Match App: default livedata until app sets _modularToolbarTab (Drawing). */
+          var tab = 'livedata';
+          try {
+            var appTab = window.app || window._appInstance;
+            if (appTab && appTab._modularToolbarTab) tab = appTab._modularToolbarTab;
+          } catch (eTab) {}
+
+          if (!modular) {
+            if (sec.parentElement !== middle) middle.appendChild(sec);
+            sec.style.display = '';
+            middle.classList.toggle('touch-telestration-host-middle--vacant', middle.children.length === 0);
+            if (cell) {
+              cell.classList.remove('toolbar-modular-context-cell--open');
+              cell.setAttribute('aria-hidden', 'true');
+            }
+            var palClassic = document.getElementById('toolbar-modular-palette');
+            if (palClassic) palClassic.style.removeProperty('display');
+            var appClassic = window.app || window._appInstance;
+            if (appClassic && typeof appClassic._relocateTelestrationForModularToolbar === 'function') {
+              appClassic._relocateTelestrationForModularToolbar();
+            } else {
+              var dockC = document.getElementById('touch-toolbar-drawing-tools');
+              var mapC = document.getElementById('touch-toolbar-map-icons');
+              if (dockC && sec) {
+                if (mapC && mapC.parentElement !== sec) sec.insertBefore(mapC, sec.firstChild);
+                if (dockC.parentElement !== sec) sec.appendChild(dockC);
+              }
+            }
+            return;
+          }
+
+          /* Modular: map icons (icon_svgs) stay in the right column; left column open state comes from App.syncModularLeftPanelFromState. */
+          if (sec.parentElement !== middle) middle.appendChild(sec);
+          sec.style.display = '';
+          var pal = document.getElementById('toolbar-modular-palette');
+          if (pal) pal.style.display = tab === 'drawing' ? 'flex' : 'none';
+          var appMod = window.app || window._appInstance;
+          if (appMod && typeof appMod._relocateTelestrationForModularToolbar === 'function') {
+            appMod._relocateTelestrationForModularToolbar();
+          }
+        } catch (e) {}
+      };
+
+      /** Modular: scene quick-slots live in the right glass card; classic: under map column. */
+      window.TOUCH_syncModularScenesSlotDom = function TOUCH_syncModularScenesSlotDom() {
+        try {
+          var modular = document.documentElement.classList.contains('touch-toolbar-layout-modular');
+          var slots = document.getElementById('location-slot-buttons');
+          var classicHost = document.getElementById('touch-location-slots-host-classic');
+          var scenesInner = document.getElementById('toolbar-modular-scenes-inner');
+          var scenesTd = document.getElementById('toolbar-modular-scenes');
+          if (!slots || !classicHost || !scenesInner || !scenesTd) return;
+          if (!modular) {
+            if (slots.parentElement !== classicHost) classicHost.appendChild(slots);
+            scenesTd.setAttribute('aria-hidden', 'true');
+            return;
+          }
+          var presentHome = false;
+          try {
+            presentHome = document.body.classList.contains('touch-presentation-from-home');
+          } catch (ePh) {}
+          if (slots.parentElement !== scenesInner) scenesInner.appendChild(slots);
+          scenesTd.setAttribute('aria-hidden', presentHome ? 'false' : 'true');
+        } catch (eSc) {}
+      };
+
+      window.TOUCH_applyToolbarLayout = function TOUCH_applyToolbarLayout() {
+        try {
+          var layout = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.ui && window.TOUCH_CONFIG.ui.toolbarLayout) || 'classic';
+          try {
+            var ls = localStorage.getItem('touch_toolbar_layout');
+            if (ls === 'classic' || ls === 'modular') layout = ls;
+          } catch (e2) {}
+          document.documentElement.classList.toggle('touch-toolbar-layout-modular', layout === 'modular');
+          var tb = document.getElementById('broadcast-toolbar');
+          if (tb && layout === 'modular') {
+            tb.style.left = '';
+            tb.style.top = '';
+          }
+        } catch (e) {}
+        try {
+          window.TOUCH_syncModularTelestrationDom();
+        } catch (e3) {}
+        try {
+          window.TOUCH_syncModularScenesSlotDom();
+        } catch (e3s) {}
+        try {
+          var appPick = window.app;
+          if (appPick && typeof appPick.handleColorPickerVisibility === 'function' && appPick.telestrationTools) {
+            appPick.handleColorPickerVisibility(appPick.telestrationTools.currentTool);
+          } else {
+            var cpEarly = document.getElementById('color-picker');
+            if (cpEarly && document.documentElement.classList.contains('touch-toolbar-layout-modular')) {
+              cpEarly.style.display = 'none';
+            }
+          }
+        } catch (e3b) {}
+        try {
+          var app = window.app;
+          if (app && typeof app.syncModularContextPanelFromState === 'function') {
+            app.syncModularContextPanelFromState();
+          }
+        } catch (e4) {}
+        try {
+          if (typeof window.TOUCH_relocateZoomForToolbarLayout === 'function') {
+            window.TOUCH_relocateZoomForToolbarLayout();
+          }
+        } catch (e5) {}
+        try {
+          var appZ = window.app;
+          if (appZ && typeof appZ.updateZoomControlsPosition === 'function') {
+            requestAnimationFrame(function () { appZ.updateZoomControlsPosition(); });
+          }
+        } catch (e6) {}
+      };
+      window.TOUCH_relocateZoomForToolbarLayout = function TOUCH_relocateZoomForToolbarLayout() {
+        try {
+          var z = document.getElementById('zoom-controls');
+          var classic = document.getElementById('touch-zoom-host-classic');
+          var modular = document.getElementById('touch-zoom-host-modular');
+          if (!z || !classic || !modular) return;
+          var isMod = document.documentElement.classList.contains('touch-toolbar-layout-modular');
+          var host = isMod ? modular : classic;
+          if (z.parentElement !== host) host.appendChild(z);
+        } catch (e) {}
+      };
+      window.TOUCH_applyToolbarLayout();
+    })();
+    </script>
+
+    <!-- Legacy media overlay (unused by current JS; keep hidden so it never flashes). -->
+    <div id="fullscreen-media" class="fullscreen-overlay" hidden style="display: none !important;" aria-hidden="true">
+        <div id="fullscreen-content">
+            <!-- Media content will be inserted here -->
+        </div>
+        <button id="close-fullscreen-media" class="close-fullscreen">✖</button>
+        
+        <!-- Drawing overlay for telestration on media -->
+        <canvas id="media-drawing-canvas" class="drawing-overlay"></canvas>
+    </div>
+    <!-- Scene panel (sidebar): BASEMAP tab (autosave) | SCENE MAKER tab (fills / markers / presets) -->
+    <div id="scene-panel" class="scene-panel" data-scene-basemap="custom">
+      <div class="scene-panel-header">
+        <div class="scene-panel-header-titles">
+          <span class="scene-panel-title">SCENE PANEL</span>
+          <span id="scene-panel-preset-chip" class="scene-panel-preset-chip" hidden></span>
+        </div>
+        <div id="scene-panel-auth-actions" class="scene-panel-auth-actions" hidden>
+          <button type="button" id="scene-user-chip" class="scene-user-chip" hidden></button>
+          <a id="scene-login-link" class="scene-panel-auth-btn" href="/pages/login.html" title="Log in to save presets">Login</a>
+          <button type="button" id="scene-logout-btn" class="scene-panel-auth-btn" title="Log out of this account">Logout</button>
+        </div>
+        <button type="button" id="scene-panel-close" class="scene-panel-close">&#x2715;</button>
+      </div>
+      <div class="scene-panel-tabs">
+        <button type="button" class="scene-tab scene-tab--basemap" data-tab="basemap">BASEMAP</button>
+        <button type="button" class="scene-tab scene-tab--storymanager scene-tab--active" data-tab="storymanager">STORY MANAGER</button>
+        <button type="button" class="scene-tab scene-tab--scenemaker" data-tab="scenemaker">SCENE MAKER</button>
+        <button type="button" class="scene-tab scene-tab--mediamanager" data-tab="mediamanager">MEDIA MANAGER</button>
+      </div>
+      <!-- Story Manager + Scene Maker only (Basemap / Media: hidden via JS); Export subtab hides strip -->
+      <div id="scene-panel-save-bar-wrap" class="scene-panel-save-bar-wrap">
+        <div class="scene-maker-save-bar" id="scene-maker-save-bar">
+          <div class="scene-maker-save-bar-left">
+            <span class="scene-maker-save-bar-caption">Save scene</span>
+            <span id="scene-maker-dirty-state" class="scene-maker-dirty-state" role="status" aria-live="polite"></span>
+            <span id="scene-maker-save-feedback" class="scene-maker-save-feedback" role="status" aria-live="polite"></span>
+          </div>
+          <div class="scene-maker-save-bar-btns">
+            <button type="button" id="scene-maker-btn-save" class="scene-maker-save-btn scene-maker-save-btn--primary">Save</button>
+            <button type="button" id="scene-maker-btn-saveas" class="scene-maker-save-btn">Save as…</button>
+            <button type="button" id="pm-clear-all" class="scene-maker-save-btn scene-maker-save-btn--danger pm-clear-all-btn" hidden>Delete all</button>
+          </div>
+        </div>
+      </div>
+      <div class="scene-panel-content">
+        <!-- BASEMAP: global settings only; autosaves (no unsaved prompt on close) -->
+        <div id="scene-tab-basemap" class="scene-tab-pane" data-pane="basemap">
+          <div class="scene-default-basemap-head">
+            <div id="scene-default-basemap-title" class="ch-section-label scene-default-basemap-head__title">DEFAULT BASEMAP</div>
+            <div class="scene-basemap-inline-toggles scene-basemap-inline-toggles--head" aria-label="Language">
+              <button type="button" id="scene-lang-toggle" class="scene-lang-toggle scene-lang-toggle--basemap" title="التبديل إلى العربية" aria-label="Switch language">
+                <span class="scene-lang-toggle__icon">AR</span>
+                <span class="scene-lang-toggle__text">AR</span>
+              </button>
+              <button type="button" id="scene-map-ar-only-toggle" class="scene-lang-toggle scene-map-ar-only-toggle scene-map-ar-only-toggle--basemap" title="Keep Scene panel UI language, but force map labels to Arabic" aria-label="Map labels language mode" aria-pressed="false">Map labels: Follow UI</button>
+            </div>
+          </div>
+          <p id="scene-default-basemap-hint" class="scene-tab-hint scene-tab-hint--top">Used for the system and for new scenes. Set once.</p>
+          <div id="scene-basemap-templates" class="scene-basemap-templates">
+            <div id="scene-basemap-templates-title" class="ch-section-label scene-basemap-templates__title">Basemap templates</div>
+            <p id="scene-basemap-templates-hint" class="scene-tab-hint scene-tab-hint--top scene-basemap-templates__hint">Database: you always see your templates; others only see those you mark shared. Save updates your selected template; Save as copy creates your own. No database: this device only.</p>
+            <div class="scene-basemap-templates__row">
+              <select id="scene-basemap-template-select" class="scene-basemap-template-select" aria-label="Basemap templates"></select>
+              <button type="button" id="scene-basemap-template-apply" class="scene-basemap-template-btn scene-basemap-template-btn--primary">Apply</button>
+            </div>
+            <div class="scene-basemap-templates__actions">
+              <button type="button" id="scene-basemap-template-save" class="scene-basemap-template-btn">Save…</button>
+              <button type="button" id="scene-basemap-template-duplicate" class="scene-basemap-template-btn">Save as copy…</button>
+              <button type="button" id="scene-basemap-template-delete" class="scene-basemap-template-btn">Delete</button>
+            </div>
+          </div>
+          <div id="scene-basemap-template-modal" class="scene-basemap-template-modal" hidden>
+            <div class="scene-basemap-template-modal__backdrop" id="scene-basemap-template-modal-backdrop"></div>
+            <div class="scene-basemap-template-modal__card" role="dialog" aria-labelledby="scene-basemap-template-modal-title">
+              <div id="scene-basemap-template-modal-title" class="scene-basemap-template-modal__title">Save basemap template</div>
+              <label class="scene-basemap-template-modal__field">
+                <span id="scene-basemap-template-name-lbl">Name</span>
+                <input type="text" id="scene-basemap-template-name" class="scene-basemap-template-modal__input" maxlength="80" autocomplete="off" placeholder="e.g. Dark map + minimal labels" />
+              </label>
+              <div id="scene-basemap-template-include-label" class="scene-basemap-template-modal__include-label">Include when applying</div>
+              <div class="scene-basemap-template-modal__checks">
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-type" checked /> <span id="scene-basemap-tpl-inc-type-lbl">Basemap type (Custom / Satellite / …)</span></label>
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-appearance" checked /> <span id="scene-basemap-tpl-inc-appearance-lbl">Greyscale &amp; map brightness</span></label>
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-extended" checked /> <span id="scene-basemap-tpl-inc-extended-lbl">Labels, borders, regions, ruler color, geo offsets</span></label>
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-marker-graphics" checked /> <span id="scene-basemap-tpl-inc-marker-graphics-lbl">Label pill opacity &amp; targets</span></label>
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-marker-build" /> <span id="scene-basemap-tpl-inc-marker-build-lbl">Full marker build defaults (Scene Maker)</span></label>
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-text-labels" /> <span id="scene-basemap-tpl-inc-text-labels-lbl">Text label build defaults (Scene Maker)</span></label>
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-lock" checked /> <span id="scene-basemap-tpl-inc-lock-lbl">Lock story basemap</span></label>
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-max-scenes" checked /> <span id="scene-basemap-tpl-inc-max-scenes-lbl">Max scenes per story</span></label>
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-preset-motion" checked /> <span id="scene-basemap-tpl-inc-preset-motion-lbl">Preset motion &amp; crossfades</span></label>
+              </div>
+              <div id="scene-basemap-template-shared-wrap" class="scene-basemap-template-modal__shared-wrap" hidden>
+                <label class="scene-basemap-template-modal__check scene-basemap-template-modal__check--shared">
+                  <input type="checkbox" id="scene-basemap-tpl-shared" />
+                  <span id="scene-basemap-tpl-shared-lbl">Share with everyone signed in</span>
+                </label>
+                <p id="scene-basemap-tpl-shared-hint" class="scene-basemap-template-modal__shared-hint">When off, only you see this template in the list. When on, all signed-in users can apply it (only you can update or delete it).</p>
+              </div>
+              <div class="scene-basemap-template-modal__footer">
+                <button type="button" id="scene-basemap-template-modal-cancel" class="scene-basemap-template-btn">Cancel</button>
+                <button type="button" id="scene-basemap-template-modal-confirm" class="scene-basemap-template-btn scene-basemap-template-btn--primary">Save template</button>
+              </div>
+            </div>
+          </div>
+          <div class="scene-map-style-row" id="scene-map-style-row">
+            <div class="scene-basemap-row" id="scene-basemap-row">
+              <button type="button" class="scene-base-btn scene-base-btn--active" data-base="basemap">CUSTOM</button>
+              <button type="button" class="scene-base-btn" data-base="satellite">SATELLITE</button>
+              <button type="button" class="scene-base-btn" data-base="dark">DARK</button>
+              <button type="button" class="scene-base-btn" data-base="light">LIGHT</button>
+            </div>
+            <label id="scene-mapbox-globe-wrap" class="scene-grayscale-inline ch-check-row ch-news-row scene-mapbox-globe-wrap" hidden>
+              <input type="checkbox" id="scene-mapbox-globe-cb" />
+              <span id="scene-mapbox-globe-label">Globe projection</span>
+            </label>
+            <label id="scene-mapbox-terrain-wrap" class="scene-grayscale-inline ch-check-row ch-news-row scene-mapbox-terrain-wrap" hidden>
+              <input type="checkbox" id="scene-mapbox-terrain-cb" />
+              <span id="scene-mapbox-terrain-label">3D terrain</span>
+            </label>
+            <label class="scene-grayscale-inline ch-check-row ch-news-row">
+              <input type="checkbox" id="news-grayscale-cb" />
+              <span id="scene-greyscale-label">Greyscale</span>
+            </label>
+            <label class="scene-grayscale-inline ch-check-row ch-news-row">
+              <input type="checkbox" id="scene-lock-story-basemap-cb" checked />
+              <span id="scene-lock-story-basemap-label">Lock story basemap</span>
+            </label>
+          </div>
+          <div class="scene-grayscale-strength-row scene-basemap-slider-row">
+            <span id="scene-greyscale-strength-label" class="scene-tint-lbl">Greyscale strength</span>
+            <input type="range" id="news-grayscale-amount" min="0" max="100" value="82" aria-label="Greyscale strength" />
+            <span class="scene-tint-val" id="news-grayscale-amount-val">82%</span>
+          </div>
+          <div class="scene-map-brightness-row scene-basemap-slider-row">
+            <span id="scene-map-brightness-label" class="scene-tint-lbl">Map brightness</span>
+            <input type="range" id="map-brightness-amount" min="40" max="160" value="100" step="1" aria-label="Map brightness" />
+            <span class="scene-tint-val" id="map-brightness-amount-val">100%</span>
+          </div>
+          <div class="scene-max-scenes-row scene-grayscale-strength-row scene-basemap-slider-row">
+            <span id="scene-max-scenes-label" class="scene-tint-lbl">Max scenes per story</span>
+            <input type="range" id="scene-max-scenes-per-story" min="2" max="12" value="12" step="1" aria-label="Max scenes per story" />
+            <span class="scene-tint-val" id="scene-max-scenes-per-story-val">12</span>
+          </div>
+          <div class="scene-next-row scene-next-row--primary">
+            <button type="button" id="scene-open-fills-btn" class="scene-next-btn scene-next-btn--primary">Open Scene Maker →</button>
+          </div>
+          <details id="scene-basemap-extended" class="scene-basemap-extended">
+            <summary class="scene-basemap-extended__summary" id="scene-basemap-extended-summary">
+              <span id="scene-basemap-extended-summary-text" class="scene-basemap-extended__summary-text">Extended Settings: labels, custom text &amp; preset motion</span>
+            </summary>
+            <div class="scene-basemap-extended__inner">
+          <div class="scene-divider"></div>
+          <div id="scene-map-label-styles-title" class="ch-section-label">MAP LABEL STYLES</div>
+          <div class="scene-mstyle-table-wrap" id="scene-graphics-opacity-wrap">
+            <div class="scene-mstyle-opacity-block" id="scene-graphics-opacity-block">
+              <div class="scene-mstyle-opacity-row">
+                <label for="scene-graphics-opacity" id="scene-graphics-opacity-lbl" class="scene-mstyle-opacity-lbl">Label pill opacity</label>
+                <input type="range" id="scene-graphics-opacity" min="0" max="100" step="1" value="100" class="scene-mstyle-range scene-mstyle-opacity-slider">
+                <span id="scene-graphics-opacity-val" class="scene-mstyle-val">100%</span>
+              </div>
+              <div class="scene-mstyle-opacity-targets">
+                <label class="scene-mstyle-toggle" title="Apply opacity to marker icons"><input type="checkbox" id="scene-graphics-op-markers" checked> <span id="scene-graphics-op-markers-lbl">Markers</span></label>
+                <label class="scene-mstyle-toggle" title="Apply opacity to marker label pills/text"><input type="checkbox" id="scene-graphics-op-marker-labels" checked> <span id="scene-graphics-op-marker-labels-lbl">Marker labels</span></label>
+                <label class="scene-mstyle-toggle" title="Apply opacity to text labels"><input type="checkbox" id="scene-graphics-op-text-labels" checked> <span id="scene-graphics-op-text-labels-lbl">Text labels</span></label>
+                <label class="scene-mstyle-toggle" title="Apply opacity to country labels"><input type="checkbox" id="scene-graphics-op-country" checked> <span id="scene-graphics-op-country-lbl">Country</span></label>
+                <label class="scene-mstyle-toggle" title="Apply opacity to city labels"><input type="checkbox" id="scene-graphics-op-city" checked> <span id="scene-graphics-op-city-lbl">City</span></label>
+                <label class="scene-mstyle-toggle" title="Apply opacity to capital labels"><input type="checkbox" id="scene-graphics-op-capital" checked> <span id="scene-graphics-op-capital-lbl">Capital</span></label>
+                <label class="scene-mstyle-toggle" title="Apply opacity to custom map labels"><input type="checkbox" id="scene-graphics-op-custom" checked> <span id="scene-graphics-op-custom-lbl">Custom</span></label>
+              </div>
+            </div>
+          </div>
+          <div class="ch-section-label" id="scene-basemap-custom-labels-heading">CUSTOM LABELS</div>
+          <div id="scene-custom-labels-list" class="scene-custom-labels-list"></div>
+          <button type="button" id="scene-add-custom-label-btn" class="scene-add-custom-label-btn">+ Add label</button>
+          <div id="scene-custom-label-form-wrap" class="scene-custom-label-form-wrap" style="display:none">
+            <div class="scene-custom-label-form">
+              <div class="scene-custom-label-form-row">
+                <label>Text</label>
+                <textarea id="scene-custom-label-text" placeholder="Label text (Shift+Enter for new line)" maxlength="80" rows="3"></textarea>
+              </div>
+              <div class="scene-custom-label-form-actions">
+                <button type="button" id="scene-custom-label-cancel" class="scene-custom-label-btn scene-custom-label-btn--cancel">Cancel</button>
+                <button type="button" id="scene-custom-label-save" class="scene-custom-label-btn scene-custom-label-btn--ok">Save</button>
+              </div>
+            </div>
+          </div>
+          <div class="scene-divider scene-divider--after-custom-labels" aria-hidden="true"></div>
+          <div class="scene-grayscale-strength-row scene-grayscale-strength-row--ruler-color">
+            <span class="scene-tint-lbl" id="scene-ruler-color-label">Ruler color</span>
+            <input type="color" id="scene-ruler-color" value="#ffbb00" title="Ruler color" aria-label="Ruler color" class="scene-mstyle-color" />
+          </div>
+          <section class="scene-basemap-preset-motion" aria-label="Scene transitions">
+            <div class="scene-divider scene-basemap-preset-motion__divider"></div>
+            <div id="scene-preset-fly-title" class="ch-section-label">SCENE TRANSITIONS</div>
+            <p class="scene-tab-hint--inline" id="scene-preset-motion-hint">One fly speed for the camera; separate fades for fills, labels, and markers.</p>
+            <div class="scene-grayscale-strength-row scene-grayscale-strength-row--fade-ms scene-basemap-slider-row">
+              <span class="scene-tint-lbl" id="scene-fly-duration-label">Fly duration</span>
+              <input type="range" id="preset-fly-duration-sec" class="scene-simple-range" min="5" max="60" value="20" step="1" title="Camera fly when switching scenes (0.5–6.0 seconds)" aria-label="Scene fly duration in seconds" />
+              <span class="scene-tint-val" id="preset-fly-duration-sec-val">2.0 s</span>
+            </div>
+            <div class="scene-grayscale-strength-row scene-grayscale-strength-row--fade-ms">
+              <span id="scene-fade-out-label" class="scene-tint-lbl">Fade out</span>
+              <input type="range" id="preset-fade-out-ms" class="scene-simple-range" min="200" max="5000" value="350" step="50" title="Fills, labels, markers — fade out before the new scene" aria-label="Preset fade out duration" />
+              <span class="scene-tint-val" id="preset-fade-out-ms-val">350 ms</span>
+            </div>
+            <div class="scene-grayscale-strength-row scene-grayscale-strength-row--fade-ms">
+              <span id="scene-fade-in-label" class="scene-tint-lbl">Fade in</span>
+              <input type="range" id="preset-fade-in-ms" class="scene-simple-range" min="200" max="5000" value="400" step="50" title="New fills, labels, markers" aria-label="Preset fade in duration" />
+              <span class="scene-tint-val" id="preset-fade-in-ms-val">400 ms</span>
+            </div>
+            <div class="scene-grayscale-strength-row scene-grayscale-strength-row--fade-ms">
+              <span id="scene-fade-lead-label" class="scene-tint-lbl">Fade-in lead</span>
+              <input type="range" id="preset-zoomout-fadein-lead-ms" class="scene-simple-range" min="0" max="1000" value="250" step="25" title="Start fade-in this long before the camera finishes" aria-label="Fade-in lead before camera stops" />
+              <span class="scene-tint-val" id="preset-zoomout-fadein-lead-ms-val">250 ms</span>
+            </div>
+            <label class="scene-grayscale-inline scene-preset-markers-parallel-row ch-check-row ch-news-row">
+              <input type="checkbox" id="preset-markers-fade-parallel-cb" aria-label="Fade in all new markers together on same basemap" />
+              <span id="scene-fade-markers-parallel-label">Fade in markers together</span>
+            </label>
+            <details class="scene-basemap-preset-motion-more" id="preset-motion-advanced-details">
+              <summary class="scene-basemap-extended__summary scene-basemap-preset-motion-more__summary" id="preset-motion-advanced-summary">
+                <span id="preset-motion-advanced-summary-text" class="scene-basemap-extended__summary-text">Advanced camera</span>
+              </summary>
+              <div class="scene-basemap-extended__inner scene-basemap-preset-motion-more__inner">
+                <p class="scene-tab-hint--inline" id="preset-motion-advanced-hint">Optional wide view: zoom out, pan, then zoom in — only for large jumps.</p>
+                <label class="scene-grayscale-inline ch-check-row ch-news-row">
+                  <input type="checkbox" id="preset-zoomout-first-cb" />
+                  <span id="scene-two-stage-fly-label">Wide view between scenes</span>
+                </label>
+                <div class="scene-grayscale-strength-row scene-grayscale-strength-row--fade-ms">
+                  <span id="scene-two-stage-mode-label" class="scene-tint-lbl">Wide view style</span>
+                  <select id="preset-zoomout-mode" class="scene-preset-mode-select" aria-label="Two-stage fly mode">
+                    <option id="scene-zoom-mode-midpoint-option" value="midpoint-country">Country midpoint</option>
+                    <option id="scene-zoom-mode-distance-option" value="distance">Near / far (distance)</option>
+                  </select>
+                  <span class="scene-tint-val" id="preset-zoomout-mode-val" hidden>Distance</span>
+                </div>
+                <div class="scene-grayscale-strength-row scene-grayscale-strength-row--fade-ms">
+                  <span id="scene-midpoint-country-zoom-label" class="scene-tint-lbl">Midpoint zoom</span>
+                  <input type="range" id="preset-zoomout-country-zoom" class="scene-simple-range" min="3" max="8" value="6" step="0.1" title="Zoom at midpoint (country style)" aria-label="Midpoint zoom level" />
+                  <span class="scene-tint-val" id="preset-zoomout-country-zoom-val">6.0</span>
+                </div>
+                <div class="scene-grayscale-strength-row scene-grayscale-strength-row--fade-ms">
+                  <span id="scene-min-wide-zoom-label" class="scene-tint-lbl">Closest wide zoom (distance)</span>
+                  <input type="range" id="preset-min-wide-zoom" class="scene-simple-range" min="4" max="7" value="6.15" step="0.05" title="Do not zoom wider than this in distance style" aria-label="Minimum wide zoom for distance style" />
+                  <span class="scene-tint-val" id="preset-min-wide-zoom-val">6.15</span>
+                </div>
+              </div>
+            </details>
+          </section>
+            </div>
+          </details>
+        </div>
+        <!-- Story Manager: create or pick a story (show / bundle) before building scenes in Scene Maker -->
+        <div id="scene-tab-storymanager" class="scene-tab-pane scene-tab-pane--active" data-pane="storymanager">
+          <div class="scene-story-bundle-search-wrap">
+            <input type="search" id="scene-story-bundle-search" class="scene-story-bundle-search" placeholder="Search…" autocomplete="off" spellcheck="false" aria-label="Search stories" />
+          </div>
+          <div class="scene-story-bundle-actions">
+            <button type="button" id="scene-story-bundle-create" class="scene-maker-save-btn scene-maker-save-btn--primary">Compose story…</button>
+            <label class="scene-story-bundle-import-lbl scene-maker-save-btn">Import JSON
+              <input type="file" id="scene-story-bundle-import" accept=".json,application/json" class="scene-story-bundle-file-input" />
+            </label>
+          </div>
+          <div id="scene-story-bundle-list" class="scene-story-bundle-list" role="list" aria-label="Stories"></div>
+        </div>
+        <!-- Scene Maker tab: fills / markers / presets; save bar on subtabs; unsaved prompt on Scene panel close when dirty -->
+        <div id="scene-tab-scenemaker" class="scene-tab-pane" data-pane="scenemaker">
+          <div id="scene-story-scene-selectors" class="scene-story-scene-selectors" hidden>
+            <select id="scene-story-select" class="scene-story-scene-select" aria-label="Story"></select>
+            <select id="scene-scene-select" class="scene-story-scene-select" aria-label="Scene"></select>
+          </div>
+          <!-- Hidden radios: save logic & workflow still read scene-start-new / scene-start-edit -->
+          <input type="radio" name="scene-start" id="scene-start-new" value="new" checked class="scene-start-hidden" tabindex="-1" aria-hidden="true">
+          <input type="radio" name="scene-start" id="scene-start-edit" value="edit" class="scene-start-hidden" tabindex="-1" aria-hidden="true">
+          <div class="scene-divider"></div>
+          <label class="scene-grayscale-inline ch-check-row ch-news-row scene-show-live-toolbar-markers-wrap">
+            <input type="checkbox" id="scene-show-live-toolbar-markers-cb" disabled />
+            <span id="scene-show-live-toolbar-markers-lbl">Show toolbar markers for this story (all scenes)</span>
+          </label>
+          <div class="scene-maker-subtabs">
+            <button type="button" class="scene-subtab scene-subtab--active" data-subtab="fills">REGIONS</button>
+            <button type="button" class="scene-subtab" data-subtab="markers">MARKERS</button>
+            <button type="button" class="scene-subtab" data-subtab="presets">SCENES</button>
+            <button type="button" class="scene-subtab" data-subtab="export">EXPORT</button>
+          </div>
+          <div class="scene-maker-subpanes">
+            <div id="scene-subpane-fills" class="scene-subpane scene-subpane--active" data-subpane="fills">
+              <!-- ch-panel moved here by JS -->
+            </div>
+            <div id="scene-subpane-markers" class="scene-subpane" data-subpane="markers">
+              <details id="scene-marker-defaults-extended" class="scene-basemap-extended scene-marker-defaults-extended">
+                <summary class="scene-basemap-extended__summary" id="scene-marker-defaults-extended-summary">
+                  <span id="scene-marker-defaults-extended-summary-text" class="scene-basemap-extended__summary-text">Extended settings: marker labels, text labels &amp; icon style</span>
+                </summary>
+                <div class="scene-basemap-extended__inner">
+              <div class="scene-mstyle-table-wrap">
+                <div class="scene-mstyle-row scene-mstyle-row--marker-size-head" aria-hidden="true">
+                  <span class="scene-mstyle-td scene-mstyle-td--kind"></span>
+                  <span id="scene-mstyle-head-ms-stroke" class="scene-mstyle-th scene-mstyle-th--center">Pill</span>
+                  <span id="scene-mstyle-head-ms-fill" class="scene-mstyle-th scene-mstyle-th--center">Fill</span>
+                  <span id="scene-mstyle-head-ms-border" class="scene-mstyle-th scene-mstyle-th--center">Border</span>
+                  <span id="scene-mstyle-head-ms-marker" class="scene-mstyle-th scene-mstyle-th--center">Marker</span>
+                  <span id="scene-mstyle-head-ms-borderpx" class="scene-mstyle-th">Border px</span>
+                  <span id="scene-mstyle-head-ms-size" class="scene-mstyle-th">Size %</span>
+                </div>
+                <div class="scene-mstyle-row scene-mstyle-row--marker-size">
+                  <span id="scene-mstyle-row-marker-size" class="scene-mstyle-td scene-mstyle-td--kind">Marker style</span>
+                  <label class="scene-mstyle-td scene-mstyle-td--center scene-mstyle-toggle" title="Show marker pill fill">
+                    <input type="checkbox" id="scene-marker-box-stroke-only" checked>
+                  </label>
+                  <span class="scene-mstyle-td scene-mstyle-td--center"><input type="color" id="scene-marker-box-bg-color" value="#ffffff" title="Background color for marker square" class="scene-mstyle-color"></span>
+                  <span class="scene-mstyle-td scene-mstyle-td--center"><input type="color" id="scene-marker-box-border-color" value="#ffffff" title="Border color for marker square" class="scene-mstyle-color"></span>
+                  <span class="scene-mstyle-td scene-mstyle-td--center"><input type="color" id="scene-marker-box-glyph-color" value="#ffffff" title="Marker symbol color (best with symbol or SVG markers)" class="scene-mstyle-color"></span>
+                  <span class="scene-mstyle-td scene-mstyle-td--size">
+                    <span id="scene-marker-box-border-width-val" class="scene-mstyle-val">2px</span>
+                    <input type="range" id="scene-marker-box-border-width" min="0" max="6" value="2" step="1" title="Border width in pixels" class="scene-mstyle-range">
+                  </span>
+                  <span class="scene-mstyle-td scene-mstyle-td--icon">
+                    <input type="range" id="scene-marker-scale" min="75" max="300" value="100" step="5" title="Marker scale %" class="scene-mstyle-range">
+                    <span id="scene-marker-scale-val" class="scene-mstyle-val">100%</span>
+                  </span>
+                </div>
+              </div>
+              <div class="scene-mstyle-table-wrap" id="scene-marker-defaults">
+                <div class="scene-mstyle-thead" aria-hidden="true">
+                  <span class="scene-mstyle-th scene-mstyle-th--kind"></span>
+                  <span id="scene-mstyle-head-pill" class="scene-mstyle-th scene-mstyle-th--center" title="Show pill behind text">Pill</span>
+                  <span id="scene-mstyle-head-fill-color" class="scene-mstyle-th scene-mstyle-th--center" title="Pill fill">Fill color</span>
+                  <span id="scene-mstyle-head-text-color" class="scene-mstyle-th scene-mstyle-th--center" title="Text color">Text color</span>
+                  <span id="scene-mstyle-head-textpx" class="scene-mstyle-th">Text px</span>
+                  <span id="scene-mstyle-head-marker" class="scene-mstyle-th">Label offset</span>
+                  <span id="scene-mstyle-head-pillpad" class="scene-mstyle-th scene-mstyle-th--pad-head" title="Vertical and horizontal pill padding">Pill padding</span>
+                </div>
+                <div class="scene-mstyle-row scene-mstyle-row--markers">
+                  <span id="scene-mstyle-row-markers" class="scene-mstyle-td scene-mstyle-td--kind">Marker labels</span>
+                  <label class="scene-mstyle-td scene-mstyle-td--center scene-mstyle-toggle" title="Show pill">
+                    <input type="checkbox" id="scene-marker-show-pill" checked>
+                  </label>
+                  <span class="scene-mstyle-td scene-mstyle-td--center"><input type="color" id="scene-marker-pill-color" value="#ffffff" title="Pill color" class="scene-mstyle-color"></span>
+                  <span class="scene-mstyle-td scene-mstyle-td--center"><input type="color" id="scene-marker-text-color" value="#000000" title="Text color" class="scene-mstyle-color"></span>
+                  <span class="scene-mstyle-td scene-mstyle-td--size">
+                    <span id="scene-marker-size-val" class="scene-mstyle-val">12</span>
+                    <input type="range" id="scene-marker-size" min="10" max="48" value="12" step="1" class="scene-mstyle-range">
+                  </span>
+                  <span class="scene-mstyle-td scene-mstyle-td--size">
+                    <span id="scene-marker-label-distance-val" class="scene-mstyle-val">0px</span>
+                    <input type="range" id="scene-marker-label-distance" min="0" max="120" value="0" step="4" class="scene-mstyle-range" title="Global label distance from marker edge">
+                  </span>
+                  <span class="scene-mstyle-td scene-mstyle-td--pad-stack">
+                    <div class="scene-mstyle-pad-row">
+                      <label for="scene-marker-pill-padding-v" class="scene-mstyle-pad-lbl">V</label>
+                      <input type="range" id="scene-marker-pill-padding-v" min="0" max="20" value="4" step="2" title="Vertical padding px" class="scene-mstyle-range scene-mstyle-range--pad">
+                      <span id="scene-marker-pill-padding-v-val" class="scene-mstyle-val">4px</span>
+                    </div>
+                    <div class="scene-mstyle-pad-row">
+                      <label for="scene-marker-pill-padding-h" class="scene-mstyle-pad-lbl">H</label>
+                      <input type="range" id="scene-marker-pill-padding-h" min="0" max="20" value="8" step="2" title="Horizontal padding px" class="scene-mstyle-range scene-mstyle-range--pad">
+                      <span id="scene-marker-pill-padding-h-val" class="scene-mstyle-val">8px</span>
+                    </div>
+                  </span>
+                </div>
+                <div class="scene-mstyle-row scene-mstyle-row--labels" id="scene-label-defaults">
+                  <span id="scene-mstyle-row-labels" class="scene-mstyle-td scene-mstyle-td--kind">Text labels</span>
+                  <label class="scene-mstyle-td scene-mstyle-td--center scene-mstyle-toggle" title="Show pill">
+                    <input type="checkbox" id="scene-label-show-pill" checked>
+                  </label>
+                  <span class="scene-mstyle-td scene-mstyle-td--center"><input type="color" id="scene-label-pill-color" value="#ffffff" title="Pill color" class="scene-mstyle-color"></span>
+                  <span class="scene-mstyle-td scene-mstyle-td--center"><input type="color" id="scene-label-text-color" value="#000000" title="Text color" class="scene-mstyle-color"></span>
+                  <span class="scene-mstyle-td scene-mstyle-td--size">
+                    <span id="scene-label-size-val" class="scene-mstyle-val">14</span>
+                    <input type="range" id="scene-label-size" min="10" max="48" value="14" step="1" class="scene-mstyle-range">
+                  </span>
+                  <span class="scene-mstyle-td scene-mstyle-td--na" title="Not used for text labels">—</span>
+                  <span class="scene-mstyle-td scene-mstyle-td--pad-stack">
+                    <div class="scene-mstyle-pad-row">
+                      <label for="scene-label-pill-padding-v" class="scene-mstyle-pad-lbl">V</label>
+                      <input type="range" id="scene-label-pill-padding-v" min="0" max="20" value="2" step="2" title="Vertical padding px" class="scene-mstyle-range scene-mstyle-range--pad">
+                      <span id="scene-label-pill-padding-v-val" class="scene-mstyle-val">2px</span>
+                    </div>
+                    <div class="scene-mstyle-pad-row">
+                      <label for="scene-label-pill-padding-h" class="scene-mstyle-pad-lbl">H</label>
+                      <input type="range" id="scene-label-pill-padding-h" min="0" max="20" value="6" step="2" title="Horizontal padding px" class="scene-mstyle-range scene-mstyle-range--pad">
+                      <span id="scene-label-pill-padding-h-val" class="scene-mstyle-val">6px</span>
+                    </div>
+                  </span>
+                </div>
+              </div>
+                </div>
+              </details>
+              <div class="scene-markers-actions">
+                <button type="button" id="scene-markers-clear-all" class="scene-markers-clear-btn">Clear all markers</button>
+                <label class="scene-markers-show-all" for="scene-markers-show-all-toggle">
+                  <input type="checkbox" id="scene-markers-show-all-toggle">
+                  <span id="scene-markers-show-all-label">Show all markers list</span>
+                </label>
+              </div>
+              <div class="scene-markers-search-wrap">
+                <input
+                  type="search"
+                  id="scene-markers-search"
+                  class="scene-markers-search"
+                  placeholder="Search markers..."
+                  aria-label="Search markers"
+                  autocomplete="off"
+                >
+              </div>
+              <div id="scene-markers-list" class="scene-markers-list" style="display:none"></div>
+              <div class="scene-markers-grid" id="scene-markers-grid"></div>
+            </div>
+            <div id="scene-subpane-presets" class="scene-subpane" data-subpane="presets">
+              <div id="scene-manager-panel" class="scene-manager-panel">
+                <div class="scene-mgr-header">Scenes for active story</div>
+                <p id="scene-manager-status" class="scene-mgr-status" role="status"></p>
+                <div id="scene-manager-root"></div>
+              </div>
+              <!-- #pm-panel (Scene library) moved here by JS in file mode -->
+            </div>
+            <div id="scene-subpane-export" class="scene-subpane" data-subpane="export">
+              <div id="scene-export-panel"></div>
+            </div>
+          </div>
+        </div>
+        <!-- Media Manager: browse session images/videos, list library + toggles for toolbar buttons -->
+        <div id="scene-tab-mediamanager" class="scene-tab-pane" data-pane="mediamanager">
+          <div class="touch-media-mgr-actions">
+            <label class="scene-maker-save-btn touch-media-mgr-browse-lbl">
+              <span id="touch-media-mgr-browse-lbl">Browse images / video…</span>
+              <input type="file" id="touch-media-mgr-file-input" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" multiple class="scene-story-bundle-file-input" aria-label="Browse media files" />
+            </label>
+            <button type="button" id="touch-media-mgr-dir-btn" class="scene-maker-save-btn" title="Import all images/videos from a folder (Chrome or Edge, HTTPS or localhost)">Import folder…</button>
+            <button type="button" id="touch-media-mgr-refresh" class="scene-maker-save-btn" title="Rescan server media folder">Refresh list</button>
+          </div>
+          <p id="touch-media-mgr-limit-warn" class="touch-media-mgr-limit-warn" hidden></p>
+          <div id="touch-media-mgr-list" class="touch-media-mgr-list" role="list" aria-label="Media files"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Simple Developer Tools Widget -->
+    <!-- Dev Tools Widget Removed - All functionality automated -->
+
+    <!-- Dev Panel Removed - All functionality automated -->
+
+    <!-- Dev Tools JavaScript Removed - All functionality automated -->
+
+    <!-- Configuration System (New) - DISABLED for static HTML toolbar -->
+    <!-- <script type="module" src="src/js/data/simple-ui-generator.js"></script> -->
+    <!-- <script type="module" src="src/js/data/simple-usage-examples.js"></script> -->
+    
+    <!-- config.js + TOUCH_applyToolbarLayout: loaded right after #broadcast-toolbar (see above). -->
+
+    <!-- Local media (IndexedDB) — before MediaManager -->
+    <script src="src/js/local-media-store.js"></script>
+     <!-- Media Manager -->
+     <script src="src/js/media-manager.js"></script>
+     
+     <!-- Automated System Manager (Replaces Dev Tools) -->
+     <script src="src/js/auto-system.js"></script>
+
+    <!-- Core Application Scripts — ?v=TIMESTAMP busts browser/SW cache on each restart -->
+    <script>
+      (function() {
+        var v = Date.now();
+        var scripts = [
+          // StoryManager and scene workflow modules (must stay before app.js)
+          'src/js/modules/broadcast-api.js',
+          'src/js/modules/ui-popups.js',
+          'src/js/modules/story-manager.js',
+          'src/js/modules/story-bundle-manager.js',
+          'src/js/modules/scene-manager.js',
+          'src/js/simple-media.js',
+          'src/js/modules/news-layer.js',
+          'src/js/modules/news-panel.js',
+          'src/js/icon-integration.js',
+          'src/js/modules/i18n.js',
+          'src/js/modules/country-highlight.js',
+          'src/js/modules/map-core.js',
+          'src/js/modules/onair-minimap.js',
+          'src/js/modules/toolbar.js',
+          'src/js/modules/telestration.js',
+          'src/js/modules/markers.js',
+          'src/js/modules/locations.js',
+          'src/js/modules/optimized-smoothing.js',
+          'src/js/modules/tool-manager.js',
+          'src/js/modules/button-manager.js',
+          'src/js/modules/custom-fullscreen.js',
+          'src/js/modules/logger.js',
+          'src/js/modules/debug-panel.js',
+          'src/js/modules/pathanimations.js',
+          'src/js/app.js'
+        ];
+        scripts.forEach(function(src) {
+          document.write('<script src="' + src + '?v=' + v + '"><\/script>');
+        });
+      })();
+    </script>
+
+    <script>
+      (function(){ var s=document.getElementById("scene-panel"); if(s) console.log("TOUCH: Scene panel loaded. Open via Debug menu."); })();
+    </script>
+</body>
+</html>

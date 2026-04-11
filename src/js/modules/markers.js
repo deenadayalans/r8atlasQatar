@@ -1,11 +1,194 @@
 // ===== MARKERS MODULE =====
-// Handles animated markers and marker placement
-//
-// 📋 DOCUMENTATION: See /documentation/MARKER_SYSTEM_ARCHITECTURE.md
-// ⚠️  IMPORTANT: Update documentation when modifying marker configurations,
-//     asset paths, or the marker generation process.
+// Toolbar / map markers: `assets/icon_svgs` for generic slots; `flag_iran` / `flag_usa` use animated WebP sheets (ONMAP_FLAG_IMAGE).
 
 class MarkerSystem {
+  /** Animated WebP sprite sheets (see `TOUCH_CONFIG.map.flagSprite` for grid + frame size). */
+  static ONMAP_FLAG_IMAGE = {
+    flag_iran: 'assets/onmap_assets/1_markers/4_Flags/1_Iran.webp',
+    flag_usa: 'assets/onmap_assets/1_markers/4_Flags/2_USA.webp'
+  };
+
+  /** @deprecated use ONMAP_FLAG_IMAGE */
+  static get ONMAP_FLAG_WEBP() {
+    return MarkerSystem.ONMAP_FLAG_IMAGE;
+  }
+
+  /** @returns {{ cols: number, rows: number, cellPx: number, fps: number, mapCellStep: number, animateWave: boolean }} */
+  static getFlagSpriteLayout() {
+    const s = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.flagSprite;
+    return {
+      cols: Math.max(1, parseInt(s && s.cols, 10) || 12),
+      rows: Math.max(1, parseInt(s && s.rows, 10) || 12),
+      cellPx: Math.max(1, parseInt(s && s.cellPx, 10) || 192),
+      fps: Math.max(1, parseInt(s && s.fps, 10) || 12),
+      mapCellStep: Math.max(8, parseInt(s && s.mapCellStep, 10) || 52),
+      animateWave: !!(s && s.animateWave === true)
+    };
+  }
+
+  /**
+   * Fractional insets inside each sprite cell (trim pole / padding). Visible area = (1-l-r) × (1-t-b).
+   * @returns {{ left: number, top: number, right: number, bottom: number, cropW: number, cropH: number }}
+   */
+  static getFlagSpriteCrop() {
+    const s = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.flagSprite;
+    const c = s && s.frameCrop;
+    let left = c && Number(c.left);
+    let top = c && Number(c.top);
+    let right = c && Number(c.right);
+    let bottom = c && Number(c.bottom);
+    if (!Number.isFinite(left)) left = 0;
+    if (!Number.isFinite(top)) top = 0;
+    if (!Number.isFinite(right)) right = 0;
+    if (!Number.isFinite(bottom)) bottom = 0;
+    left = Math.min(Math.max(left, 0), 0.48);
+    top = Math.min(Math.max(top, 0), 0.48);
+    right = Math.min(Math.max(right, 0), 0.48);
+    bottom = Math.min(Math.max(bottom, 0), 0.48);
+    let cropW = 1 - left - right;
+    let cropH = 1 - top - bottom;
+    if (cropW < 0.06) cropW = 0.06;
+    if (cropH < 0.06) cropH = 0.06;
+    return { left, top, right, bottom, cropW, cropH };
+  }
+
+  /** Stable id fragment: letters/digits/underscore only (avoids fragile @keyframes / id parsing). */
+  static _flagSpriteKeyframeIdSuffix(cellStep) {
+    const { cols, rows } = MarkerSystem.getFlagSpriteLayout();
+    const { left, top, right, bottom } = MarkerSystem.getFlagSpriteCrop();
+    const L = Math.round(left * 100);
+    const T = Math.round(top * 100);
+    const R = Math.round(right * 100);
+    const B = Math.round(bottom * 100);
+    return `s${cellStep}_g${cols}_${rows}_L${L}T${T}R${R}B${B}`;
+  }
+
+  static flagSpriteAnimationName(cellStep) {
+    return `touchfs_anim_${MarkerSystem._flagSpriteKeyframeIdSuffix(cellStep)}`;
+  }
+
+  /**
+   * Absolute asset URL from site root (avoids wrong resolution when the page URL has extra path segments).
+   * @param {string} rel e.g. `assets/onmap_assets/...`
+   */
+  static absRootAssetUrl(rel) {
+    if (typeof window === 'undefined' || !window.location) return String(rel || '');
+    const rel0 = String(rel || '').replace(/^\/+/, '');
+    const encoded = rel0.split('/').map((s) => encodeURIComponent(s)).join('/');
+    try {
+      // file: and some embedded contexts report origin as the string "null" — that breaks `new URL(path, origin)`.
+      if (String(window.location.protocol || '').toLowerCase() === 'file:') {
+        return new URL(encoded, window.location.href).href;
+      }
+      const path = '/' + encoded;
+      const o = window.location.origin;
+      if (o && o !== 'null' && o !== 'undefined') {
+        return new URL(path, o).href;
+      }
+      return new URL(path, window.location.href).href;
+    } catch (_) {
+      try {
+        return new URL(encoded, window.location.href).href;
+      } catch (__) {
+        return '/' + encoded;
+      }
+    }
+  }
+
+  /**
+   * Injects @keyframes for stepping the sprite sheet. `cellStep` = CSS px for one full source cell.
+   * `frameCrop` offsets background-position so only the cloth (not pole/margins) sits in the viewport.
+   */
+  static ensureFlagSpriteKeyframes(cellStep) {
+    const step = Math.max(8, Math.round(Number(cellStep) || 32));
+    const { cols, rows } = MarkerSystem.getFlagSpriteLayout();
+    const { left, top } = MarkerSystem.getFlagSpriteCrop();
+    const styleId = `touchfs_kf_style_${MarkerSystem._flagSpriteKeyframeIdSuffix(step)}`;
+    if (typeof document === 'undefined' || document.getElementById(styleId)) return;
+    const frames = cols * rows;
+    const name = MarkerSystem.flagSpriteAnimationName(step);
+    const ox = left * step;
+    const oy = top * step;
+    let css = `@keyframes ${name} {\n`;
+    for (let f = 0; f < frames; f++) {
+      const col = f % cols;
+      const row = Math.floor(f / cols);
+      const x = -(col * step + ox);
+      const y = -(row * step + oy);
+      const bp = `background-position: ${x}px ${y}px`;
+      const t0 = (f / frames) * 100;
+      const t1 = ((f + 1) / frames) * 100 - 0.00005;
+      css += `  ${t0.toFixed(5)}%, ${t1.toFixed(5)}% { ${bp}; }\n`;
+    }
+    css += `  100% { background-position: ${-ox}px ${-oy}px; }\n}\n`;
+    const st = document.createElement('style');
+    st.id = styleId;
+    st.textContent = css;
+    document.head.appendChild(st);
+  }
+
+  /**
+   * Apply WebP sprite as CSS background. `animated` false = first frame only (e.g. loading placeholder).
+   * @param {HTMLElement} el
+   * @param {string} bgUrl absolute URL to .webp
+   * @param {number} displayPx width/height of one frame on screen
+   * @param {boolean} [animated=true]
+   */
+  static styleFlagSpriteElement(el, bgUrl, displayPx, animated = true) {
+    if (!el || !bgUrl) return;
+    const thumbMax = Math.max(8, Math.round(Number(displayPx) || 32));
+    const layout0 = MarkerSystem.getFlagSpriteLayout();
+    const { cols, rows } = layout0;
+    const { left, top, cropW, cropH } = MarkerSystem.getFlagSpriteCrop();
+    // Fit cropped rect inside the thumb box (max dimension ~= thumbMax).
+    const cellStep = Math.max(8, Math.round(thumbMax / Math.max(cropW, cropH, 0.01)));
+    const viewW = Math.max(8, Math.round(cellStep * cropW));
+    const viewH = Math.max(8, Math.round(cellStep * cropH));
+    const bgW = `${cols * cellStep}px`;
+    const bgH = `${rows * cellStep}px`;
+    const ox = Math.round(left * cellStep);
+    const oy = Math.round(top * cellStep);
+    const url = JSON.stringify(String(bgUrl));
+    el.style.setProperty('background-image', `url(${url})`, 'important');
+    el.style.setProperty('background-repeat', 'no-repeat', 'important');
+    el.style.setProperty('background-size', `${bgW} ${bgH}`, 'important');
+    el.style.setProperty('background-position', `${-ox}px ${-oy}px`, 'important');
+    el.style.setProperty('width', `${viewW}px`, 'important');
+    el.style.setProperty('height', `${viewH}px`, 'important');
+    el.style.setProperty('min-width', `${viewW}px`, 'important');
+    el.style.setProperty('min-height', `${viewH}px`, 'important');
+    el.style.setProperty('max-width', `${viewW}px`, 'important');
+    el.style.setProperty('max-height', `${viewH}px`, 'important');
+    el.style.setProperty('box-sizing', 'border-box', 'important');
+    el.style.setProperty('flex-shrink', '0', 'important');
+    el.style.setProperty('overflow', 'hidden', 'important');
+    el.style.pointerEvents = 'none';
+    el.style.display = 'block';
+    const wave = !!(animated && layout0.animateWave);
+    if (wave) {
+      MarkerSystem.ensureFlagSpriteKeyframes(cellStep);
+      const { fps } = layout0;
+      const frames = cols * rows;
+      const dur = frames / fps;
+      const name = MarkerSystem.flagSpriteAnimationName(cellStep);
+      el.style.setProperty('animation', `${name} ${dur}s linear infinite`, 'important');
+    } else {
+      el.style.setProperty('animation', 'none', 'important');
+    }
+  }
+
+  /** Same filenames as toolbar icon map (marker types → SVG under assets/icon_svgs). */
+  static TOOLBAR_MARKER_SVG_FILES = {
+    pin: 'Button.svg',
+    radar_green: 'Button 2.svg',
+    radar_red: 'Button 2.svg',
+    explosion: 'Button 3.svg',
+    flag: 'Button_margin 9.svg',
+    flag_iran: 'Button_margin 9.svg',
+    flag_usa: 'Button_margin 9.svg',
+    soldier: 'Button 5.svg'
+  };
+
   constructor(mapCore) {
     this.mapCore = mapCore;
     this.map = mapCore.getMap();
@@ -17,93 +200,7 @@ class MarkerSystem {
     
     this.activeMarker = null;
     this.dragging = false; // Flag to track if any marker is being dragged
-    
-    // Animated marker configurations with new 5-category asset paths
-    // Icon anchor (Leaflet): pixel in the display box pinned to lat/lng.
-    // - Pin / soldier: default bottom-center [w/2, h] (tip/feet on ground).
-    // - Radar / explosion: center [w/2, h/2] — rings and blast read as centered in the cell;
-    //   bottom-center made them look like they slide on zoom.
-    // - Flags: explicit [26, 72] (pole/base in art).
-    this.MARKER_CONFIGS = {
-      // Category 1: Static Markers (all with radar-based animation config)
-      pin: {
-        file: 'assets/onmap_assets/1_markers/1_pin.webp',
-        grid: { rows: 1, cols: 1 },
-        frames: 1,
-        duration: 0,
-        displaySize: 54,
-        anchor: [23, 40],        
-        pauseDuration: 0
-      },
-      // Individual radar types - similar to flags
-      radar_green: {
-        file: 'assets/onmap_assets/1_markers/2_radars/1_r_green.webp',
-        grid: { rows: 8, cols: 8 },
-        frames: 64,
-        duration: 4,
-        displaySize: 173,
-        anchor: null,
-        pauseDuration: 0
-      },
-      radar_red: {
-        file: 'assets/onmap_assets/1_markers/2_radars/1_r_red.webp',
-        grid: { rows: 12, cols: 12 },
-        frames: 144,
-        duration: 12, // Even slower animation - increased from 8 to 12 seconds
-        displaySize: 173,
-        anchor: null,
-        pauseDuration: 0
-      },
-      explosion: {
-        file: 'assets/onmap_assets/1_markers/3_explosion.webp',
-        grid: { rows: 10, cols: 10 },
-        frames: 100,
-        duration: 8,
-        displaySize: 128,
-        anchor: [64, 100],
-        pauseDuration: 2
-      },
-      flag: {
-        file: 'assets/onmap_assets/1_markers/4_flag.webp', // Default fallback
-        grid: { rows: 9, cols: 9 },
-        frames: 81,
-        duration: 10,
-        displaySize: 76,
-        anchor: [26, 72],
-        pauseDuration: 0
-      },
-      // Individual flag types - assuming similar sprite sheet structure
-      flag_iran: {
-        file: 'assets/onmap_assets/1_markers/4_Flags/1_Iran.webp',
-        grid: { rows: 9, cols: 9 },
-        frames: 81,
-        duration: 10,
-        displaySize: 76,
-        anchor: [26, 66],
-        pauseDuration: 0
-      },
-      flag_usa: {
-        file: 'assets/onmap_assets/1_markers/4_Flags/2_USA.webp',
-        grid: { rows: 9, cols: 9 },
-        frames: 81,
-        duration: 10,
-        displaySize: 76,
-        anchor: [26, 66],
-        pauseDuration: 0
-      },
-      
-      // Category 2: Directional Markers
-      soldier: {
-        file: 'assets/onmap_assets/2_directional_markers/1_soldier/1_soldier.webp',
-        grid: { rows: 6, cols: 6 },
-        frames: 35,
-        duration: 2,
-        displaySize: 78,
-        anchor: [50, 56],
-        pauseDuration: 0
-      }
-    };
-    
+
     this.setupMarkerEvents();
   }
 
@@ -114,23 +211,50 @@ class MarkerSystem {
 
   setActiveMarker(markerType) {
     this.activeMarker = markerType;
-    // Active marker type; toolbar .active state is updated from app.js / telestration flows
+    // `telestration.setTool` toggles `.active`, but reinforce map icon slots here: those
+    // buttons use `<img>` assets (currentColor does nothing) and other code can race DOM.
+    this._syncMapSvgToolbarActive(markerType);
   }
 
-  clearActiveMarker() {
+  /** Only `#touch-toolbar-map-icons` — does not clear drawing-column `.tool-btn.active`. */
+  _syncMapSvgToolbarActive(markerType) {
+    const host = document.getElementById('touch-toolbar-map-icons');
+    if (!host) return;
+    const id = markerType && String(markerType);
+    host.querySelectorAll('.tool-btn.svg-btn').forEach((btn) => btn.classList.remove('active'));
+    if (id && id.startsWith('map-svg-')) {
+      const button = document.getElementById(id);
+      if (button && host.contains(button)) button.classList.add('active');
+    }
+  }
+
+  /**
+   * Clear stored active marker id. By default also strips `.active` from all
+   * `.touch-toolbar-tool-grid` buttons (legacy callers). Telestration `setTool`
+   * repaints toolbar state immediately after — pass `{ syncToolbar: false }` so
+   * we do not remove the `.active` class that was just applied to the new tool.
+   * @param {{ syncToolbar?: boolean }} [options]
+   */
+  clearActiveMarker(options) {
+    const syncToolbar = !options || options.syncToolbar !== false;
     this.activeMarker = null;
-    this.updateMarkerButtons();
+    if (syncToolbar) this.updateMarkerButtons();
+    else this._syncMapSvgToolbarActive(null);
   }
 
   hasMarkerType(markerType) {
-    // Get marker types from configuration if available
+    const k = String(markerType || '').trim();
+    if (!k) return false;
+    if (k === 'tool-navigate' || k === 'undo-last' || k === 'clear-all') return false;
+    if (k === 'map-svg-01' || k === 'map-svg-22' || k === 'map-svg-11' || k === 'map-svg-12') return false; /* zoom / undo / clear strip */
+    if (k.startsWith('map-svg-')) return true;
+    if (k.startsWith('marker-') || k.startsWith('anim-')) return true;
     if (window.TOOLBAR_CONFIG && window.TOOLBAR_CONFIG.markers) {
       const configuredMarkers = Object.keys(window.TOOLBAR_CONFIG.markers.items);
-      return configuredMarkers.includes(markerType);
+      if (configuredMarkers.includes(k)) return true;
     }
-    // Fallback to 5-category marker list
     const markerTypes = ['pin', 'radar_green', 'radar_red', 'explosion', 'flag', 'flag_iran', 'flag_usa', 'soldier'];
-    return markerTypes.includes(markerType);
+    return markerTypes.includes(k);
   }
 
   getActiveMarker() {
@@ -142,17 +266,10 @@ class MarkerSystem {
   }
 
   updateMarkerButtons() {
-    // Clear all active states
-    document.querySelectorAll('[id^="marker-"]').forEach(btn => {
-      btn.classList.remove('active');
-    });
-    
-    // Set active state
+    document.querySelectorAll('.touch-toolbar-tool-grid .tool-btn').forEach((btn) => btn.classList.remove('active'));
     if (this.activeMarker) {
-      const button = document.getElementById(`marker-${this.activeMarker}`);
-      if (button) {
-        button.classList.add('active');
-      }
+      const button = document.getElementById(this.activeMarker);
+      if (button) button.classList.add('active');
     }
   }
 
@@ -256,6 +373,118 @@ class MarkerSystem {
   }
 
   /**
+   * Map marker using the same SVG URL as a main-toolbar button id (tool-*, anim-*, etc.).
+   */
+  createDivIconFromToolbarButtonId(buttonId) {
+    const url =
+      typeof window.TOUCH_resolveToolbarIconUrl === 'function' ? window.TOUCH_resolveToolbarIconUrl(buttonId) : null;
+    if (!url) return null;
+    const box = 52;
+    const inner = 40;
+    const ax = Math.round(box / 2);
+    const ay = Math.round(box / 2);
+    const safeCls = String(buttonId).replace(/[^a-z0-9_-]/gi, '_');
+    const html = `<div class="touch-gl-tilt-nudge touch-map-marker-toolbar-svg touch-marker-tb-icon" style="width:${box}px;height:${box}px;display:flex;align-items:center;justify-content:center;pointer-events:none;">
+      <img src="${url}" alt="" width="${inner}" height="${inner}" draggable="false" style="width:${inner}px;height:${inner}px;object-fit:contain;display:block;pointer-events:none;" />
+    </div>`;
+    return L.divIcon({
+      html,
+      iconSize: [box, box],
+      iconAnchor: [ax, ay],
+      className: `touch-toolbar-placement-marker touch-tb-${safeCls}`
+    });
+  }
+
+  placeToolbarIconMarker(buttonId, latlng, opts) {
+    const options = opts && typeof opts === 'object' ? opts : {};
+    const markerIcon = this.createDivIconFromToolbarButtonId(buttonId);
+    if (!markerIcon) {
+      window.logger && window.logger.warn('markers', 'No toolbar SVG for button id', buttonId);
+      return null;
+    }
+    const marker = L.marker(latlng, {
+      icon: markerIcon,
+      draggable: true
+    }).addTo(this.map);
+
+    window.logger && window.logger.log('✅ Toolbar SVG marker placed:', 'markers', buttonId, marker);
+    const sm = window.storyManager;
+    const toolbarInScenes = !!(
+      sm &&
+      typeof sm.showLiveToolbarMarkersEffective === 'function' &&
+      sm.showLiveToolbarMarkersEffective()
+    );
+    marker._touchLiveMarkerKind = buttonId;
+    if (options.fromSceneToolbarRestore) marker._touchLiveMarkerFromSceneRestore = true;
+
+    marker.on('dragstart', () => {
+      this.dragging = true;
+      this.map.dragging.disable();
+      if (window.app && window.app.getAnimationSystem()) {
+        window.app.getAnimationSystem()._markerBeingDragged = true;
+      }
+    });
+    marker.on('drag', () => {
+      this.dragging = true;
+    });
+    marker.on('dragend', () => {
+      this.dragging = false;
+      this.map.dragging.enable();
+      if (window.app && window.app.getAnimationSystem()) {
+        window.app.getAnimationSystem()._markerBeingDragged = false;
+      }
+      const appInst = window._appInstance || window.app;
+      if (
+        toolbarInScenes &&
+        appInst &&
+        typeof appInst._isSceneEditModeActive === 'function' &&
+        appInst._isSceneEditModeActive() &&
+        typeof appInst._markSceneDirty === 'function'
+      ) {
+        appInst._markSceneDirty(true);
+      }
+    });
+
+    this.mapCore.addDrawing(marker);
+    if (this.mapCore.enableMapInteraction) {
+      this.mapCore.enableMapInteraction();
+    }
+    const appInst2 = window._appInstance || window.app;
+    if (
+      toolbarInScenes &&
+      appInst2 &&
+      typeof appInst2._isSceneEditModeActive === 'function' &&
+      appInst2._isSceneEditModeActive() &&
+      typeof appInst2._markSceneDirty === 'function'
+    ) {
+      appInst2._markSceneDirty(true);
+    }
+    return marker;
+  }
+
+  /**
+   * Restore or place a live toolbar marker from stored `kind` (short marker types or full `tool-*` / `anim-*` ids).
+   */
+  placeLiveToolbarMarker(kind, latlng, opts) {
+    const k = String(kind || '').trim();
+    if (!k) return null;
+    if (k.startsWith('tool-') || k.startsWith('anim-')) {
+      return this.placeToolbarIconMarker(k, latlng, opts);
+    }
+    if (k.startsWith('map-svg-')) {
+      const useFlagArt =
+        (typeof window.TOUCH_isFlagPickerMapSvgTool === 'function' && window.TOUCH_isFlagPickerMapSvgTool(k)) ||
+        k === ((typeof window !== 'undefined' && window.TOUCH_FLAG_MAP_SVG_SLOT) || 'map-svg-20');
+      if (useFlagArt) {
+        const ft = (window.app && window.app.currentFlagType) || 'flag_iran';
+        return this.placeMarker(ft, latlng, opts);
+      }
+      return this.placeToolbarIconMarker(k, latlng, opts);
+    }
+    return this.placeMarker(k, latlng, opts);
+  }
+
+  /**
    * Add a marker layer to the map (same as placeMarker but no drag handlers / addDrawing).
    * Used by StoryManager so Build marker panel markers use the same map/pane as toolbar markers.
    * Markers are created draggable: true; ON AIR disables dragging via setAppliedMarkersDraggable.
@@ -270,120 +499,117 @@ class MarkerSystem {
     return this.createPinIcon();
   }
 
-  // ===== UNIFIED ANIMATED MARKER ENGINE =====
-  createAnimatedIcon(type) {
-    window.logger && window.logger.log(`🎬 createAnimatedIcon called for type: ${type}`, 'markers');
-    const config = this.MARKER_CONFIGS[type];
-    
-    if (!config) {
-      window.logger && window.logger.warn(`❌ No animation config found for marker type: ${type}`, 'markers');
-      return this.createGenericIcon(type);
+  _encodeToolbarAssetPath(path) {
+    return path.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+  }
+
+  /**
+   * Leaflet icon from `assets/icon_svgs` (same art as the toolbar).
+   * @param {string} markerType e.g. pin, explosion, soldier
+   * @returns {L.DivIcon|null}
+   */
+  createToolbarSvgDivIcon(markerType) {
+    const file = MarkerSystem.TOOLBAR_MARKER_SVG_FILES[markerType];
+    if (!file || typeof window === 'undefined' || !window.location) return null;
+    let src;
+    try {
+      const rel = this._encodeToolbarAssetPath(`assets/icon_svgs/${file}`);
+      src = new URL(rel, window.location.href).href;
+    } catch (_) {
+      return null;
     }
-    
-    window.logger && window.logger.log(`✅ Found config for ${type}:`, 'markers', config);
-    
-    // Handle static markers
-    if (config.static) {
-      return L.divIcon({
-        html: `<div class="touch-gl-tilt-nudge"><div style="
-          width: 48px;
-          height: 48px;
-          background-image: url('${config.file}');
-          background-size: contain;
-          background-repeat: no-repeat;
-          background-position: center;
-          display: block;
-        "></div></div>`,
-        iconSize: [48, 48],
-        iconAnchor: [24, 48],
-        className: `static-marker ${type}-marker`
-      });
-    }
-    
-    // Create unique animation name
-    const animationName = `${type}Animation` + Date.now();
-    
-    // Calculate total duration including pause
-    const totalDuration = config.duration + (config.pauseDuration || 0);
-    const animationPortion = config.pauseDuration ? (config.duration / totalDuration) * 100 : 100;
-    
-    // Generate CSS keyframes
-    const style = document.createElement('style');
-    let keyframes = `@keyframes ${animationName} {\n`;
-    
-    // Generate frame positions for animation portion
-    for (let i = 0; i < config.frames; i++) {
-      const row = Math.floor(i / config.grid.cols);
-      const col = i % config.grid.cols;
-      const x = col * -config.displaySize;
-      const y = row * -config.displaySize;
-      const percentage = (i / config.frames * animationPortion).toFixed(2);
-      
-      keyframes += `  ${percentage}% { background-position: ${x}px ${y}px; }\n`;
-    }
-    
-    // Hold last frame for pause duration (if specified)
-    if (config.pauseDuration) {
-      const lastFrameRow = Math.floor((config.frames - 1) / config.grid.cols);
-      const lastFrameCol = (config.frames - 1) % config.grid.cols;
-      const lastFrameX = lastFrameCol * -config.displaySize;
-      const lastFrameY = lastFrameRow * -config.displaySize;
-      
-      keyframes += `  ${animationPortion.toFixed(2)}% { background-position: ${lastFrameX}px ${lastFrameY}px; }\n`;
-      keyframes += `  100% { background-position: ${lastFrameX}px ${lastFrameY}px; }\n`;
-    } else {
-      // Loop back to start for seamless animation
-      keyframes += `  100% { background-position: 0px 0px; }\n`;
-    }
-    
-    keyframes += '}';
-    
-    style.textContent = keyframes;
-    document.head.appendChild(style);
-    
-    // Calculate total sprite size
-    const spriteSize = config.displaySize * config.grid.cols;
-    
-    // Optional per-asset anchor; else bottom-center (grounded markers).
-    const iconAnchor = config.anchor || [config.displaySize / 2, config.displaySize / 2];
-    
+    const box = 52;
+    const inner = 40;
+    const centerAnchored = markerType === 'radar_green' || markerType === 'radar_red' || markerType === 'explosion';
+    const ax = Math.round(box / 2);
+    const ay = centerAnchored ? Math.round(box / 2) : box;
+    const html = `<div class="touch-gl-tilt-nudge touch-map-marker-toolbar-svg" style="width:${box}px;height:${box}px;display:flex;align-items:center;justify-content:center;pointer-events:none;">
+      <img src="${src}" alt="" width="${inner}" height="${inner}" draggable="false" style="width:${inner}px;height:${inner}px;object-fit:contain;display:block;pointer-events:none;" />
+    </div>`;
     return L.divIcon({
-      html: `<div class="touch-gl-tilt-nudge"><div style="
-        width: ${config.displaySize}px;
-        height: ${config.displaySize}px;
-        background-image: url('${config.file}');
-        background-size: ${spriteSize}px ${spriteSize}px;
-        background-repeat: no-repeat;
-        background-position: 0px 0px;
-        animation: ${animationName} ${totalDuration}s step-start infinite;
-        display: block;
-        overflow: hidden;
-      "></div></div>`,
-      iconSize: [config.displaySize, config.displaySize],
-      iconAnchor: iconAnchor,
-      className: `sprite-marker ${type}-marker`
+      html,
+      iconSize: [box, box],
+      iconAnchor: [ax, ay],
+      className: `touch-toolbar-svg-marker touch-marker-${markerType}`
     });
   }
 
   // ===== INDIVIDUAL MARKER METHODS =====
   createPinIcon() {
-    return this.createAnimatedIcon('pin');
+    return this.createToolbarSvgDivIcon('pin') || this.createGenericIcon('pin');
   }
 
   createFlagIcon(flagType = 'flag') {
-    return this.createAnimatedIcon(flagType);
+    const ft = flagType === 'flag' ? 'flag_iran' : flagType;
+    const rel = MarkerSystem.ONMAP_FLAG_IMAGE[ft];
+    if (rel && typeof window !== 'undefined' && window.location) {
+      try {
+        const src = MarkerSystem.absRootAssetUrl(rel);
+        const layout = MarkerSystem.getFlagSpriteLayout();
+        const { cols, rows, fps, mapCellStep, animateWave } = layout;
+        const { left, top, cropW, cropH } = MarkerSystem.getFlagSpriteCrop();
+        const cellStep = mapCellStep;
+        const viewW = Math.max(8, Math.round(cellStep * cropW));
+        const viewH = Math.max(8, Math.round(cellStep * cropH));
+        const ax = Math.round(viewW / 2);
+        const ay = Math.round(viewH / 2);
+        const short = String(ft).replace(/^flag_/, '');
+        const markerPaneClass = `flag-marker flag_${short}-marker`;
+        const bgW = cols * cellStep;
+        const bgH = rows * cellStep;
+        const ox = left * cellStep;
+        const oy = top * cellStep;
+        const el = document.createElement('div');
+        el.className = 'touch-gl-tilt-nudge touch-map-marker-onmap-flag touch-onmap-flag-sprite';
+        el.style.boxSizing = 'border-box';
+        el.style.width = `${viewW}px`;
+        el.style.height = `${viewH}px`;
+        el.style.overflow = 'hidden';
+        el.style.borderRadius = '4px';
+        el.style.boxShadow = '0 1px 3px rgba(0,0,0,0.25)';
+        el.style.backgroundColor = 'transparent';
+        el.style.backgroundImage = `url(${JSON.stringify(src)})`;
+        el.style.backgroundRepeat = 'no-repeat';
+        el.style.backgroundSize = `${bgW}px ${bgH}px`;
+        el.style.backgroundPosition = `${-ox}px ${-oy}px`;
+        el.style.backgroundOrigin = 'border-box';
+        el.style.pointerEvents = 'none';
+        if (animateWave) {
+          MarkerSystem.ensureFlagSpriteKeyframes(cellStep);
+          const frames = cols * rows;
+          const dur = frames / fps;
+          const animName = MarkerSystem.flagSpriteAnimationName(cellStep);
+          el.style.setProperty('animation', `${animName} ${dur}s linear infinite`, 'important');
+        } else {
+          el.style.setProperty('animation', 'none', 'important');
+        }
+        return L.divIcon({
+          html: el,
+          iconSize: [viewW, viewH],
+          iconAnchor: [ax, ay],
+          className: `touch-onmap-flag-marker ${markerPaneClass} touch-marker-${String(ft).replace(/[^a-z0-9_-]/gi, '_')}`
+        });
+      } catch (err) {
+        try {
+          const msg = (err && err.message) ? String(err.message) : String(err);
+          window.logger && window.logger.log('markers', 'createFlagIcon failed: ' + msg);
+        } catch (_) {}
+      }
+    }
+    return this.createToolbarSvgDivIcon(flagType) || this.createGenericIcon(flagType);
   }
 
   createSoldierIcon() {
-    return this.createAnimatedIcon('soldier');
+    return this.createToolbarSvgDivIcon('soldier') || this.createGenericIcon('soldier');
   }
 
   createRadarIcon(radarType = 'radar') {
-    return this.createAnimatedIcon(radarType);
+    const t = radarType === 'radar_red' || radarType === 'radar_green' ? radarType : 'radar_green';
+    return this.createToolbarSvgDivIcon(t) || this.createGenericIcon(t);
   }
 
   createExplosionIcon() {
-    return this.createAnimatedIcon('explosion');
+    return this.createToolbarSvgDivIcon('explosion') || this.createGenericIcon('explosion');
   }
 
   createGenericIcon(type) {

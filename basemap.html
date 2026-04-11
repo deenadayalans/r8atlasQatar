@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Redirecting…</title>
+  <script>
+    (function () {
+      try {
+        location.replace('/pages/basemap.html' + (location.search || '') + (location.hash || ''));
+      } catch (_) {
+        location.href = '/pages/basemap.html';
+      }
+    })();
+  </script>
+  <meta http-equiv="refresh" content="0;url=/pages/basemap.html" />
+</head>
+<body>
+  <p><a href="/pages/basemap.html">Open basemap (pages)</a></p>
+</body>
+</html>

@@ -166,6 +166,16 @@ class DebugPanel {
       </div>
 
       <div class="debug-section">
+        <h4 style="margin: 15px 0 5px 0; color: #b39ddb;">🧩 Toolbar layout</h4>
+        <label style="display:block;font-size:11px;color:#aaa;margin-bottom:4px;">Classic vs modular (Figma-style)</label>
+        <select id="debug-toolbar-layout" class="debug-select" style="width:100%;margin-bottom:6px;padding:6px;border-radius:6px;background:#2a2a2a;color:#fff;border:1px solid #555;">
+          <option value="classic">Classic — 2×2 tool grids</option>
+          <option value="modular">Modular — palette + tabs + single column</option>
+        </select>
+        <div style="font-size: 10px; color: #888;">Uses <code style="color:#9cf;">touch_toolbar_layout</code> + <code style="color:#9cf;">TOUCH_CONFIG.ui.toolbarLayout</code> default.</div>
+      </div>
+
+      <div class="debug-section">
         <h4 style="margin: 15px 0 5px 0; color: #4dd0e1;">🗺️ Map Tools (Panels)</h4>
         <div class="debug-scene-toolbar-row">
           <button type="button" class="debug-btn" onclick="window.debugPanel.toggleScenePanel()" id="scene-panel-toggle" style="background: rgba(0, 180, 120, 0.95); border-color: #00b078; font-weight: 700;">📋 Open Scene Panel</button>
@@ -280,6 +290,29 @@ class DebugPanel {
       });
     }
     applySceneToolbarBtnVisibility();
+
+    const toolbarLayoutSel = document.getElementById('debug-toolbar-layout');
+    if (toolbarLayoutSel && typeof window.TOUCH_applyToolbarLayout === 'function') {
+      const readLayout = () => {
+        try {
+          const ls = localStorage.getItem('touch_toolbar_layout');
+          if (ls === 'classic' || ls === 'modular') return ls;
+        } catch (_) {}
+        const cfg = window.TOUCH_CONFIG && window.TOUCH_CONFIG.ui && window.TOUCH_CONFIG.ui.toolbarLayout;
+        return cfg === 'modular' ? 'modular' : 'classic';
+      };
+      toolbarLayoutSel.value = readLayout();
+      toolbarLayoutSel.addEventListener('change', () => {
+        const v = toolbarLayoutSel.value === 'modular' ? 'modular' : 'classic';
+        try {
+          localStorage.setItem('touch_toolbar_layout', v);
+        } catch (_) {}
+        window.TOUCH_applyToolbarLayout();
+        if (window.app && typeof window.app.syncModularContextPanelFromState === 'function') {
+          window.app.syncModularContextPanelFromState();
+        }
+      });
+    }
     
     // Update logging status display
     this.updateLoggingStatus();

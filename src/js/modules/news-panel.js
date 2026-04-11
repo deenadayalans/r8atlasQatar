@@ -372,19 +372,30 @@ class LayersPanel {
     this._flightTimer    = null;
     this._geoKeys    = Object.keys(LayersPanel.GEO)
                          .sort(function(a,b){ return b.length - a.length; });
+    /** First successful RSS load: pre-check a few categories so the map is not empty. */
+    this._didAutoShowNewsLayers = false;
   }
 
   initialize() {
+    var nlCfg = window.TOUCH_CONFIG && window.TOUCH_CONFIG.newsLayer;
+    if (nlCfg && nlCfg.showLayersPanelUi === false) {
+      return;
+    }
     this._buildPanel();
     // Skip all RSS fetching and polling when news layer is disabled in config.
     // The panel still renders (so special-layer buttons remain usable) but
     // no network calls are made for news/hotspot data.
     var newsEnabled = !(window.TOUCH_CONFIG && window.TOUCH_CONFIG.newsLayer &&
                         window.TOUCH_CONFIG.newsLayer.enabled === false);
-    if (newsEnabled) {
-      this._fetchAll(true);
-      this._startRefresh();
+    if (!newsEnabled) {
+      if (this._newsBodyEl) {
+        this._newsBodyEl.innerHTML =
+          '<div class="lp-loading">News intelligence is off — set <code>newsLayer.enabled</code> to <code>true</code> in <code>src/js/config.js</code> to load RSS dots on the map.</div>';
+      }
+      return;
     }
+    this._fetchAll(true);
+    this._startRefresh();
   }
 
   // ── Build panel — special layers shown immediately, news section async ─────
@@ -492,7 +503,37 @@ class LayersPanel {
 
     self._articles = all;
     self._classify();
+    self._injectDemoLayersIfNeeded();
+
+    if (initial && !self._didAutoShowNewsLayers) {
+      var ranked = LayersPanel.CATEGORIES.filter(function(c) {
+        return self._layers[c.id] && self._layers[c.id].length > 0;
+      }).sort(function(a, b) {
+        return self._layers[b.id].length - self._layers[a.id].length;
+      });
+      for (var ai = 0; ai < ranked.length && ai < 3; ai++) {
+        self._checked[ranked[ai].id] = true;
+      }
+      self._didAutoShowNewsLayers = true;
+    }
+
     self._renderPanel();
+
+    if (initial) {
+      Object.keys(self._checked).forEach(function(id) {
+        if (LayersPanel.SPECIAL_LAYERS.some(function(s) { return s.id === id; })) return;
+        var cat = LayersPanel.CATEGORIES.find(function(c) { return c.id === id; });
+        var points = self._layers[id] || [];
+        if (!cat || !points.length || !window.mapDots) return;
+        window.mapDots.showLayer(
+          { id: id, label: cat.label, color: cat.color, icon: cat.icon },
+          points
+        );
+      });
+      // Basemap / GL init can finish after RSS; re-sync dots once the map is stable.
+      setTimeout(function() { self.reapplyCheckedNewsLayers(); }, 0);
+      setTimeout(function() { self.reapplyCheckedNewsLayers(); }, 500);
+    }
 
     // Refresh any checked layers with new data
     if (!initial) {
@@ -633,6 +674,39 @@ class LayersPanel {
     if (/warning|alert|threat|tension|sanction|crisis|coup|protest|riot/.test(t))
       return 'monitoring';
     return 'base';
+  }
+
+  /** If every category is empty after RSS + classify, add a handful of Gulf demo dots (config-gated). */
+  _injectDemoLayersIfNeeded() {
+    var self = this;
+    var hasAny = LayersPanel.CATEGORIES.some(function(c) {
+      return self._layers[c.id] && self._layers[c.id].length > 0;
+    });
+    if (hasAny) return;
+    var allow = !(window.TOUCH_CONFIG && window.TOUCH_CONFIG.newsLayer &&
+      window.TOUCH_CONFIG.newsLayer.fallbackDemoMarkers === false);
+    if (!allow) return;
+    var ts = Date.now();
+    var demo = [
+      { cat: 'conflict', name: 'Doha area (demo)', lat: 25.29, lng: 51.53, level: 'monitoring',
+        note: 'Demo — connect Node and feeds for live RSS dots, or check Network → /api/rss' },
+      { cat: 'iran', name: 'Strait of Hormuz (demo)', lat: 26.56, lng: 56.25, level: 'elevated', note: 'Demo marker' },
+      { cat: 'nuclear', name: 'Gulf region (demo)', lat: 26.0, lng: 52.5, level: 'nuclear', note: 'Demo marker' },
+      { cat: 'russia-ukraine', name: 'Eastern Med (demo)', lat: 35.0, lng: 34.0, level: 'base', note: 'Demo marker' }
+    ];
+    demo.forEach(function(d) {
+      if (!self._layers[d.cat]) self._layers[d.cat] = [];
+      self._layers[d.cat].push({
+        name: d.name,
+        note: d.note,
+        lat: d.lat,
+        lng: d.lng,
+        level: d.level,
+        url: '#',
+        src: 'demo',
+        ts: ts
+      });
+    });
   }
 
   // ── Render the panel rows ─────────────────────────────────────────
@@ -1018,6 +1092,29 @@ class LayersPanel {
     var sec  = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.newsLayer &&
                 window.TOUCH_CONFIG.newsLayer.refreshInterval) || 300;
     setInterval(function(){ self._fetchAll(false); }, sec * 1000);
+  }
+
+  /**
+   * Re-draw checked news-intelligence dots. Safe after basemap switch / startup: MapDots.showLayer
+   * now replaces stale layers. Call when dots might have been detached from the map without hideLayer().
+   */
+  reapplyCheckedNewsLayers() {
+    var self = this;
+    if (!window.mapDots || !window.mapDots.map) return;
+    try {
+      Object.keys(self._checked || {}).forEach(function(id) {
+        if (LayersPanel.SPECIAL_LAYERS.some(function(s) { return s.id === id; })) return;
+        var cat = LayersPanel.CATEGORIES.find(function(c) { return c.id === id; });
+        var points = self._layers[id] || [];
+        if (!cat || !points.length) return;
+        window.mapDots.showLayer(
+          { id: id, label: cat.label, color: cat.color, icon: cat.icon },
+          points
+        );
+      });
+    } catch (e) {
+      console.warn('[LayersPanel] reapplyCheckedNewsLayers', e);
+    }
   }
 }
 

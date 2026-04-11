@@ -30,7 +30,7 @@ function patch(file, replacements) {
   }
 }
 
-// --- index.html ---
+// --- pages/basemap.html ---
 const scenePanelHtml = `
     <!-- Combined Scene panel: Style, Labels, Presets, Locations, Markers, POI -->
     <div id="scene-panel" class="scene-panel">
@@ -68,7 +68,7 @@ const scenePanelHtml = `
 
     <!-- Simple Developer Tools Widget -->`;
 
-patch('index.html', [
+patch('pages/basemap.html', [
   ['<body>', '<body data-scene-panel="v2">\n    <!-- SCENE PANEL v2 -->'],
   ['<button class="zoom-btn label-settings-btn" id="label-colors-btn" title="Map Label Settings">Aa</button>',
    '<button class="zoom-btn label-settings-btn" id="scene-panel-btn" title="Scene: Style, Labels, Presets, Locations, Markers, POI">\n                <span aria-hidden="true">\uD83D\uDCCB</span><span class="scene-btn-text">Scene</span>\n            </button>\n            <div class="zoom-color-divider"></div>\n            <button class="zoom-btn label-settings-btn" id="label-colors-btn" title="Map Label Settings">Aa</button>'],

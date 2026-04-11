@@ -3,7 +3,7 @@
 // Mapbox (*.mapbox.com) is NOT intercepted: Mapbox GL issues many parallel requests; cache-first SW
 // handling + empty 503 fallbacks caused slow loads and black tiles. The browser + Mapbox handle HTTP cache.
 
-const CACHE_NAME           = 'touch-v137-no-mb-sw-cache';
+const CACHE_NAME           = 'touch-v143-pages-dir';
 const TILE_CACHE_NAME      = 'touch-tiles-v1';
 const TILE_CACHE_MAX       = 200;   // external tile hosts (non-Mapbox)
 const TILE_LOCAL_CACHE_NAME = 'touch-tiles-local-v1';  // /tiles/ from our server
@@ -12,10 +12,10 @@ const TILE_LOCAL_EVICT     = 800;   // evict this many when over limit
 const MAPBOX_DAILY_CACHE_PREFIX = 'touch-mapbox-daily-'; // legacy; cleared on activate
 
 // Only list files that are guaranteed to exist.
+// Do not precache `/` — the server may 302 to `/pages/home.html`; a stale cached shell hid that redirect.
 // Media files are cached on-demand by the fetch handler below.
 const APP_URLS = [
-  '/',
-  '/index.html',
+  '/basemap.html',
   '/src/css/main.css',
   '/src/css/toolbar.css',
   '/src/js/app.js',
@@ -126,6 +126,12 @@ self.addEventListener('fetch', function(event) {
     return;
   }
 
+  // On-map marker art (flags, etc.): always hit network — cache-first .webp below hid broken/empty thumbs.
+  if (url.pathname.indexOf('/assets/onmap_assets/') === 0 && event.request.method === 'GET') {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+
   // Media files: cache-first, network-fallback (cached on demand)
   if (url.pathname.startsWith('/media/') ||
       /\.(png|jpg|jpeg|mp4|webp)$/.test(url.pathname)) {
@@ -143,8 +149,14 @@ self.addEventListener('fetch', function(event) {
     return;
   }
 
-  // HTML: cache-first
-  if (url.pathname === '/' || url.pathname === '/index.html') {
+  // Root must always use the network so Node can 302 → `/pages/home.html` (cache-first `/` served old index.html).
+  if (url.pathname === '/' && event.request.method === 'GET') {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+
+  // Map shell HTML: cache-first
+  if (url.pathname === '/basemap.html') {
     event.respondWith(
       caches.match(event.request).then(function(cached) {
         return cached || fetch(event.request);

@@ -24,7 +24,8 @@ class MapDots {
     this.map = map;
     if (!map.getPane('dotsPane')) {
       var p = map.createPane('dotsPane');
-      p.style.zIndex = 270;
+      // Above Mapbox GL canvas (tilePane ~200); align with markerPane so dots stay visible on vector basemap.
+      p.style.zIndex = 620;
       // Custom panes inherit pointer-events:none from .leaflet-pane.
       // Must override so clicks reach the marker icons inside.
       p.style.pointerEvents = 'auto';
@@ -32,7 +33,10 @@ class MapDots {
   }
 
   showLayer(def, points) {
-    if (!this.map || this._layers[def.id]) return;
+    if (!this.map) return;
+    // Always replace: if markers were removed from the map (basemap switch, etc.) without hideLayer(),
+    // _layers[id] could still be set and would block re-draw forever.
+    if (this._layers[def.id]) this.hideLayer(def.id);
     var self   = this;
     var layers = [];
 
