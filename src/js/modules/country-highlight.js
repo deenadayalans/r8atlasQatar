@@ -92,14 +92,12 @@
   const ISO2_TO_ISO3 = {};
   Object.entries(ISO3_TO_ISO2).forEach(([iso3, iso2]) => { ISO2_TO_ISO3[iso2] = iso3; });
 
-  // Basemap (config style) + Satellite + Dark + Light
+  // Single catalog-driven basemap slot (Mapbox vector URL from storage or default streets-v12).
   const BASE_MAPS = {
-    mb_basemap:   { label: 'BASEMAP', styleId: 'dark-v11' },
-    mb_satellite: { label: 'SAT',     styleId: 'satellite-v9' },
-    mb_dark:      { label: 'DARK',    styleId: 'dark-v11' },
-    mb_light:     { label: 'LIGHT',   styleId: 'light-v11' }
+    mb_basemap: { label: 'BASEMAP', styleId: 'streets-v12' }
   };
-  const MB_STYLE_MAP = { mb_basemap: 'dark-v11', mb_satellite: 'satellite-v9', mb_dark: 'dark-v11', mb_light: 'light-v11' };
+  const MB_STYLE_MAP = { mb_basemap: 'streets-v12' };
+  const DEFAULT_MAPBOX_STYLE_URL = 'mapbox://styles/mapbox/streets-v12';
 
   // Broadcast-friendly 15-colour palette
   const PALETTE = [
@@ -498,14 +496,7 @@
       this._cityHighlightLayer = null;
       this._active = false;
       this._activeColor = '#e53935';
-      const persisted = typeof window.TOUCH_getPersistedDefaultBasemapType === 'function'
-        ? window.TOUCH_getPersistedDefaultBasemapType()
-        : ((window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.defaultBasemap) || 'basemap');
-      const p = String(persisted).toLowerCase();
-      if (p === 'satellite' || p === 'sat') this._currentBase = 'mb_satellite';
-      else if (p === 'dark') this._currentBase = 'mb_dark';
-      else if (p === 'light') this._currentBase = 'mb_light';
-      else this._currentBase = 'mb_basemap';
+      this._currentBase = 'mb_basemap';
       this._panel = null;
       this._btn = null;
       this._opacity = 0.55;
@@ -622,7 +613,10 @@
           }
           // Token can arrive after initial basemap load; if provider is mapbox,
           // re-bind current base so vector path activates without extra clicks.
-          const provider = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.basemapProvider) || 'leaflet';
+          const provider =
+            window.MapCore && typeof window.MapCore.getEffectiveBasemapProvider === 'function'
+              ? window.MapCore.getEffectiveBasemapProvider()
+              : (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.basemapProvider) || 'leaflet';
           if (String(provider).toLowerCase() === 'mapbox') {
             setTimeout(() => this.switchBasemap(this._currentBase, undefined, { skipViewTransition: true }), 0);
           }
@@ -662,7 +656,89 @@
         const textEl = c.labelMarker._icon.querySelector('.city-name');
         if (!textEl) return;
         textEl.textContent = this._localizedCityLabel(c.name);
+        this._applyCityFillLabelVisuals(c);
       });
+    }
+
+    /** Normalize #rrggbb for FILLS city/country UI. */
+    static _normalizeFillColorHex(raw, fallback) {
+      const f = String(fallback || '#e53935');
+      const s = String(raw || '').trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+      return f;
+    }
+
+    static _hexToRgb(hex) {
+      const h = CountryHighlight._normalizeFillColorHex(hex, '#000000').slice(1);
+      const n = parseInt(h, 16);
+      if (!Number.isFinite(n)) return null;
+      return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+    }
+
+    /** Readable text on top of fill-coloured pill (simple luminance). */
+    static _fillLabelContrastingText(hex) {
+      const rgb = CountryHighlight._hexToRgb(hex);
+      if (!rgb) return '#ffffff';
+      const L = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
+      return L > 0.55 ? '#111111' : '#ffffff';
+    }
+
+    /**
+     * Apply FILLS city marker colour + opacity to the map label (capital dot + name pill).
+     * Previously only CSS (#ff0000 dot) was used; colour picker did not touch the DOM.
+     */
+    _applyCityFillLabelVisuals(c) {
+      if (!c || !c.labelMarker || !c.labelMarker._icon) return;
+      const hex = CountryHighlight._normalizeFillColorHex(c.color, '#e53935');
+      const rgb = CountryHighlight._hexToRgb(hex);
+      let op = typeof c.opacity === 'number' && Number.isFinite(c.opacity) ? c.opacity : 0.6;
+      op = Math.max(0, Math.min(1, op));
+      const root = c.labelMarker._icon;
+      const dot = root.querySelector('.touch-city-fill-dot-inner');
+      const nameEl = root.querySelector('.city-name');
+      const includeDot = (!!c.isCapital && c.showDot !== false) || (!c.isCapital && !!c.showDot);
+      if (dot) {
+        if (!includeDot) {
+          dot.style.display = 'none';
+        } else {
+          dot.style.display = '';
+          if (rgb) dot.style.background = `rgba(${rgb.r},${rgb.g},${rgb.b},${op})`;
+          else dot.style.background = hex;
+          dot.style.border = '2px solid rgba(255, 255, 255, 0.92)';
+          dot.style.boxShadow = '0 0 0 1px rgba(0, 0, 0, 0.15)';
+        }
+      }
+      if (nameEl) {
+        if (rgb) nameEl.style.background = `rgba(${rgb.r},${rgb.g},${rgb.b},${op})`;
+        else nameEl.style.background = hex;
+        nameEl.style.color = CountryHighlight._fillLabelContrastingText(hex);
+      }
+    }
+
+    /** Recreate city fill label when dot/no-dot structure changes (non-capital + dot toggle). */
+    _rebuildCityFillLabelMarker(c) {
+      if (!c || !this.map || !this._fillLabelLayer) return;
+      if (c.labelMarker) {
+        try {
+          if (this._fillLabelLayer.hasLayer(c.labelMarker)) this._fillLabelLayer.removeLayer(c.labelMarker);
+        } catch (_) {}
+        c.labelMarker = null;
+      }
+      if (c.showLabel === false) return;
+      c.labelMarker = this._createCityLabelMarkerForCity(c);
+      if (c.labelMarker) {
+        this._fillLabelLayer.addLayer(c.labelMarker);
+        if (c.labelMarker._icon) {
+          if (this._deferFillLabelPillFadeIn) c.labelMarker._icon.style.opacity = '0';
+          else this._fadeInFillLabelPill(c.labelMarker);
+        }
+        this._applyCityFillLabelVisuals(c);
+        this._updateFillLabelLayerVisibility();
+        const drag = this._isFillLabelLayersDraggable();
+        if (!drag && c.labelMarker.dragging) {
+          try { c.labelMarker.dragging.disable(); } catch (_) {}
+        }
+      }
     }
 
     _bindMapClick() {
@@ -1281,10 +1357,222 @@
       const switchOpts = opts || {};
       const skipVT = !!switchOpts.skipViewTransition;
       const mc = window.mapCore || (window.app && window.app.mapCore);
-      const mapboxAlias = { basemap: 'mb_basemap', satellite: 'mb_satellite', dark: 'mb_dark', light: 'mb_light' };
-      const effectiveType = mapboxAlias[type] || (type === 'mb_basemap' || type === 'mb_satellite' || type === 'mb_dark' || type === 'mb_light' ? type : null);
-      if (!effectiveType || !BASE_MAPS[effectiveType] || !mc) {
+      void type;
+      const effectiveType = 'mb_basemap';
+      if (!BASE_MAPS[effectiveType] || !mc) {
         if (typeof onDone === 'function') onDone(new Error('Invalid type or no map'));
+        return;
+      }
+
+      const basemapEngine =
+        window.MapCore && typeof window.MapCore.getEffectiveBasemapProvider === 'function'
+          ? window.MapCore.getEffectiveBasemapProvider()
+          : (() => {
+              const mapCfgForEngine = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
+              const raw = (mapCfgForEngine && mapCfgForEngine.basemapProvider) || 'leaflet';
+              if (window.MapCore && typeof window.MapCore.normalizeBasemapProvider === 'function') {
+                return window.MapCore.normalizeBasemapProvider(raw);
+              }
+              const p = String(raw).toLowerCase();
+              if (p === 'mapbox') return 'mapbox';
+              if (p === 'esri') return 'esri';
+              return 'leaflet';
+            })();
+
+      // Esri: Leaflet raster tiles from ArcGIS MapServer (no Mapbox token).
+      if (basemapEngine === 'esri') {
+        const currentIsGL = !!mc._glLayer;
+        const resolveEsriRasterUrlForBasemapSlot = () => {
+          let url = '';
+          try {
+            const rawBm = localStorage.getItem('touch_basemap_settings');
+            if (rawBm) {
+              const parsed = JSON.parse(rawBm);
+              const bm0 = parsed && parsed.basemap && typeof parsed.basemap === 'object' ? parsed.basemap : {};
+              const u = String(bm0.basemapUri || bm0.mapboxStyleUrl || '').trim();
+              const prov = String(bm0.basemapProvider || '').toLowerCase();
+              // ArcGIS https templates are often stored with a stale basemapProvider (e.g. mapbox from
+              // config); still honor the URL so we do not fall back to World Street Map.
+              if (u && /^https:\/\//i.test(u) && (prov === '' || prov === 'esri' || prov === 'mapbox')) {
+                url = u;
+              }
+            }
+          } catch (_) {}
+          const MC = window.MapCore;
+          if (!url && MC && typeof MC.getEsriBasemapTileUrlForMbKey === 'function') {
+            url = MC.getEsriBasemapTileUrlForMbKey(effectiveType);
+          }
+          if (!url) {
+            url = 'https://services.arcgisonline.com/arcgis/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
+          }
+          return url;
+        };
+        const currentEsriTileTemplate = () => {
+          const tl = mc.tileLayer;
+          if (!tl || mc._glLayer) return '';
+          try {
+            const u = tl._url != null ? tl._url : (tl.options && tl.options.url);
+            return u != null ? String(u).trim() : '';
+          } catch (_) {
+            return '';
+          }
+        };
+        // Do not skip when localStorage now points at a different template than the active raster layer
+        // (e.g. story bundle wrote topo after the first startup switch applied streets).
+        if (this._currentBase === effectiveType && mc.tileLayer && !currentIsGL) {
+          const want = resolveEsriRasterUrlForBasemapSlot();
+          const have = currentEsriTileTemplate();
+          if (have && want === have) {
+            if (typeof onDone === 'function') onDone();
+            return;
+          }
+        }
+
+        mc._basemapSwitchSeq = (mc._basemapSwitchSeq || 0) + 1;
+        const basemapSwitchSeq = mc._basemapSwitchSeq;
+        const map = mc.map;
+        const transitionCfg = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.basemapSwitchTransition) || {};
+        let savedCenter = null;
+        let savedZoom = null;
+
+        const finishSwitchTransition = (err) => {
+          if (basemapSwitchSeq !== mc._basemapSwitchSeq) return;
+          const wantFly = !skipVT && map && transitionCfg.enabled !== false;
+          if (!wantFly || savedCenter == null || savedZoom == null) {
+            if (typeof onDone === 'function') onDone(err || null);
+            return;
+          }
+          let doneOnce = false;
+          const endFlying = () => {
+            const el = document.getElementById('map');
+            if (el) el.classList.remove('map-flying');
+          };
+          const complete = () => {
+            if (doneOnce) return;
+            doneOnce = true;
+            try { map.off('moveend', onMoveEnd); } catch (_) {}
+            endFlying();
+            if (typeof onDone === 'function') onDone(err || null);
+          };
+          function onMoveEnd() {
+            complete();
+          }
+          if (err) {
+            endFlying();
+            map.flyTo(savedCenter, savedZoom, { animate: true, duration: 0.48, easeLinearity: 0.25 });
+            map.once('moveend', onMoveEnd);
+            setTimeout(complete, 2200);
+            return;
+          }
+          const inDur = typeof transitionCfg.flyInDuration === 'number' ? transitionCfg.flyInDuration : 0.72;
+          const ease = typeof transitionCfg.easeLinearity === 'number' ? transitionCfg.easeLinearity : 0.28;
+          const mapEl = document.getElementById('map');
+          if (mapEl) mapEl.classList.add('map-flying');
+          map.flyTo(savedCenter, savedZoom, { animate: true, duration: inDur, easeLinearity: ease });
+          map.once('moveend', onMoveEnd);
+          setTimeout(complete, Math.min(4500, inDur * 1000 + 1600));
+        };
+
+        const applyMapElBasemapClass = (base) => {
+          const mapEl = document.getElementById('map');
+          if (!mapEl) return;
+          mapEl.classList.remove('map-basemap-dark', 'map-basemap-satellite', 'map-basemap-light', 'map-basemap-basemap');
+          if (base === 'mb_satellite') mapEl.classList.add('map-basemap-satellite');
+          else if (base === 'mb_light') mapEl.classList.add('map-basemap-light');
+          else if (base === 'mb_dark') mapEl.classList.add('map-basemap-dark');
+          else mapEl.classList.add('map-basemap-basemap');
+        };
+
+        const applyUIStateEsri = (base) => {
+          this._currentBase = base;
+          if (this._panel) {
+            this._panel.querySelectorAll('.ch-base-btn').forEach(b => b.classList.remove('ch-base-btn--active'));
+            const one = this._panel.querySelector('.ch-base-btn[data-base="' + base + '"]');
+            if (one) one.classList.add('ch-base-btn--active');
+          }
+          if (window.app && typeof window.app._syncScenePanelBasemapTheme === 'function') {
+            window.app._syncScenePanelBasemapTheme();
+          }
+          if (window.app && typeof window.app._syncSceneBasemapRowFromType === 'function') {
+            window.app._syncSceneBasemapRowFromType(base);
+          }
+          applyMapElBasemapClass(base);
+        };
+
+        const doEsriSwitch = () => {
+          if (basemapSwitchSeq !== mc._basemapSwitchSeq) return;
+          if (mc._glLayer) {
+            try { map.removeLayer(mc._glLayer); } catch (_) {}
+            mc._glLayer = null;
+          }
+          const MC = window.MapCore;
+          const url = resolveEsriRasterUrlForBasemapSlot();
+          const mapCap = typeof map.getMaxZoom === 'function' ? map.getMaxZoom() : 18;
+          const extra = MC && typeof MC.getEsriTileLayerExtraOptions === 'function'
+            ? MC.getEsriTileLayerExtraOptions(mapCap)
+            : { maxZoom: 19 };
+          const leafletOpts = {
+            attribution: false,
+            keepBuffer: 4,
+            updateWhenZooming: true,
+            updateWhenIdle: true,
+            updateInterval: 180,
+            opacity: 1,
+            crossOrigin: false,
+            ...extra
+          };
+          const newLayer = L.tileLayer(url, leafletOpts);
+          mc.setTileLayerWithFade(newLayer).then(() => {
+            if (basemapSwitchSeq !== mc._basemapSwitchSeq) return;
+            mc._basemapSource = 'esri-raster';
+            document.body.setAttribute('data-basemap-source', 'esri-raster');
+            try {
+              if (window.app && typeof window.app._syncNewsTilePaneGrayscaleFilter === 'function') {
+                window.app._syncNewsTilePaneGrayscaleFilter();
+              }
+            } catch (_) {}
+            applyUIStateEsri(effectiveType);
+            try { this._syncVectorCountryFills(); } catch (_) {}
+            try { if (typeof mc.reapplyTintStyles === 'function') mc.reapplyTintStyles(); } catch (_) {}
+            try { if (typeof mc._updateCityVisibility === 'function') mc._updateCityVisibility(); } catch (_) {}
+            try { if (typeof mc.scheduleMapViewportSyncPasses === 'function') mc.scheduleMapViewportSyncPasses(); } catch (_) {}
+            finishSwitchTransition(null);
+          }).catch((e) => {
+            finishSwitchTransition(e);
+          });
+        };
+
+        const kickoffEsriSwitch = () => {
+          if (basemapSwitchSeq !== mc._basemapSwitchSeq) return;
+          doEsriSwitch();
+        };
+
+        const useZoomIntro = !skipVT && map && transitionCfg.enabled !== false;
+        if (useZoomIntro) {
+          savedCenter = map.getCenter();
+          savedZoom = map.getZoom();
+          const minZ = typeof map.getMinZoom === 'function' ? map.getMinZoom() : 2;
+          const delta = typeof transitionCfg.zoomOutLevels === 'number' ? transitionCfg.zoomOutLevels : 2;
+          const targetZ = Math.max(minZ, savedZoom - delta);
+          const outDur = typeof transitionCfg.flyOutDuration === 'number' ? transitionCfg.flyOutDuration : 0.55;
+          const easeOut = typeof transitionCfg.easeLinearity === 'number' ? transitionCfg.easeLinearity : 0.28;
+          if (targetZ < savedZoom - 0.08) {
+            const mapEl = document.getElementById('map');
+            if (mapEl) mapEl.classList.add('map-flying');
+            map.flyTo(savedCenter, targetZ, { animate: true, duration: outDur, easeLinearity: easeOut });
+            const onZoomOutEnd = () => {
+              if (basemapSwitchSeq !== mc._basemapSwitchSeq) return;
+              const el = document.getElementById('map');
+              if (el) el.classList.remove('map-flying');
+              kickoffEsriSwitch();
+            };
+            map.once('moveend', onZoomOutEnd);
+          } else {
+            kickoffEsriSwitch();
+          }
+        } else {
+          kickoffEsriSwitch();
+        }
         return;
       }
 
@@ -1294,7 +1582,6 @@
         typeof window.TOUCH_getMapboxBasemapStyleUrl === 'function'
           ? window.TOUCH_getMapboxBasemapStyleUrl()
           : cfg && cfg.mapboxStyleUrl;
-      const customSatelliteStyle = cfg && cfg.mapboxSatelliteStyleUrl;
       const allowMapboxStyleFallback = !!(cfg && cfg.allowMapboxStyleFallback);
       const localStyles = (cfg && cfg.localVectorStyles) || {};
       const localEnabled = cfg ? cfg.localVectorEnabled !== false : true;
@@ -1307,35 +1594,24 @@
 
       let styleUrl;
       let usedLocalVector = false;
-      if (effectiveType === 'mb_satellite') {
-        // Sat: custom style from config, else Mapbox default satellite-v9
-        styleUrl = (typeof customSatelliteStyle === 'string' && customSatelliteStyle.trim())
-          ? customSatelliteStyle.trim()
-          : 'mapbox://styles/mapbox/satellite-v9';
-      } else if (effectiveType === 'mb_dark') {
-        styleUrl = 'mapbox://styles/mapbox/' + (MB_STYLE_MAP.mb_dark || 'dark-v11');
-      } else if (effectiveType === 'mb_light') {
-        styleUrl = 'mapbox://styles/mapbox/' + (MB_STYLE_MAP.mb_light || 'light-v11');
-      } else {
-        // Basemap (custom vector): optional per-browser URL from Scene/home story storage (see touch_basemap_settings.basemap.mapboxStyleUrl).
+      {
         let persistedCustomUrl = '';
         try {
           const rawBm = localStorage.getItem('touch_basemap_settings');
           if (rawBm) {
             const parsed = JSON.parse(rawBm);
-            const u =
-              parsed &&
-              parsed.basemap &&
-              typeof parsed.basemap.mapboxStyleUrl === 'string'
-                ? parsed.basemap.mapboxStyleUrl.trim()
-                : '';
-            if (u) persistedCustomUrl = u;
+            const bm0 = parsed && parsed.basemap && typeof parsed.basemap === 'object' ? parsed.basemap : {};
+            const u = String(bm0.basemapUri || bm0.mapboxStyleUrl || '').trim();
+            const prov = String(bm0.basemapProvider || '').toLowerCase();
+            if (u && /^mapbox:\/\//i.test(u) && (prov === '' || prov === 'mapbox')) persistedCustomUrl = u;
           }
         } catch (_) {}
         const localBasemap = (localStyles.mb_basemap || localStyles.basemap || '').trim();
         styleUrl = persistedCustomUrl || ((localEnabled && localBasemap) ? localBasemap : null);
-        if (!styleUrl && customMapboxStyle) styleUrl = customMapboxStyle;
-        if (!styleUrl) styleUrl = 'mapbox://styles/mapbox/' + (MB_STYLE_MAP.mb_basemap || 'dark-v11');
+        if (!styleUrl && typeof customMapboxStyle === 'string' && customMapboxStyle.trim()) {
+          styleUrl = customMapboxStyle.trim();
+        }
+        if (!styleUrl) styleUrl = DEFAULT_MAPBOX_STYLE_URL;
         usedLocalVector = !!(localEnabled && localBasemap && styleUrl === localBasemap);
       }
 
@@ -1390,7 +1666,7 @@
         setTimeout(complete, Math.min(4500, inDur * 1000 + 1600));
       };
 
-      const isSat = effectiveType === 'mb_satellite';
+      const isSat = styleUrl.indexOf('satellite') >= 0 && styleUrl.indexOf('mapbox://styles/mapbox/') === 0;
       const bordersCb = document.getElementById('lcp-show-borders');
       const prevLayer = mc._glLayer || mc.tileLayer || null;
       const dropPrevLayer = () => {
@@ -1438,6 +1714,9 @@
             }
             if (window.app && typeof window.app._syncScenePanelBasemapTheme === 'function') {
               window.app._syncScenePanelBasemapTheme();
+            }
+            if (window.app && typeof window.app._syncSceneBasemapRowFromType === 'function') {
+              window.app._syncSceneBasemapRowFromType(base);
             }
           }
           if (!deferChrome) applyMapElBasemapClass(base);
@@ -2318,13 +2597,14 @@
       const sizeClass = rank <= 1 ? 'city-major' : rank <= 2 ? 'city-large' : 'city-medium';
       const localizedCityName = this._localizedCityLabel((c.name || '').trim());
       const labelText = this._escapeFillLabelText(localizedCityName);
-      const capClass = isCapital ? ' city-capital' : '';
+      const includeDot = (!!isCapital && c.showDot !== false) || (!isCapital && !!c.showDot);
+      const capClass = isCapital ? ' city-capital' : (includeDot ? ' touch-fill-city-dot-layout' : '');
       const maxPx = (window.mapCore && typeof window.mapCore.getLabelDragMaxPixels === 'function')
         ? window.mapCore.getLabelDragMaxPixels()
         : 120;
       const html =
         '<div class="city-label ' + sizeClass + capClass + ' touch-fill-city-highlight-label" title="Drag to reposition (saved with preset; max ' + maxPx + 'px)">' +
-          (isCapital ? '<div class="city-capital-dot-wrap"><div class="touch-city-fill-dot-inner"></div></div>' : '') +
+          (includeDot ? '<div class="city-capital-dot-wrap"><div class="touch-city-fill-dot-inner"></div></div>' : '') +
           '<span class="city-name">' + labelText + '</span>' +
         '</div>';
       const ll = this._fillCityLabelTargetLatLng(c);
@@ -2356,6 +2636,7 @@
       if (!this._isFillLabelLayersDraggable() && marker.dragging) {
         try { marker.dragging.disable(); } catch (_) {}
       }
+      this._applyCityFillLabelVisuals(c);
       return marker;
     }
 
@@ -2419,7 +2700,7 @@
             isCapital: !!f.isCapital,
             rank: typeof f.rank === 'number' && !Number.isNaN(f.rank) ? f.rank : 10,
             showLabel: f.showLabel !== false,
-            showDot: f.showDot !== false && !!f.isCapital,
+            showDot: !!f.isCapital ? (f.showDot !== false) : !!f.showDot,
             labelOffsetDx: hasGeo ? 0 : (f.labelOffsetDx != null ? Number(f.labelOffsetDx) || 0 : 0),
             labelOffsetDy: hasGeo ? 0 : (f.labelOffsetDy != null ? Number(f.labelOffsetDy) || 0 : 0),
             labelAnchorLat: hasGeo ? aLat : undefined,
@@ -2431,13 +2712,16 @@
         const color = f.color || cur.color || this._activeColor;
         const opacity = typeof f.opacity === 'number' ? f.opacity : (typeof cur.opacity === 'number' ? cur.opacity : 0.6);
         const showLabel = f.showLabel !== false;
-        const showDot = f.showDot !== false && !!f.isCapital;
+        const showDot = !!f.isCapital ? (f.showDot !== false) : !!f.showDot;
         const isCapital = !!f.isCapital;
         const rank = typeof f.rank === 'number' && !Number.isNaN(f.rank) ? f.rank : (typeof cur.rank === 'number' ? cur.rank : 10);
+        const prevIncludeDot = (!!cur.isCapital && cur.showDot !== false) || (!cur.isCapital && !!cur.showDot);
+        const nextIncludeDot = (!!isCapital && showDot) || (!isCapital && !!showDot);
         const needLabelRebuild =
           cur.isCapital !== isCapital ||
           cur.rank !== rank ||
-          String(cur.name || '') !== String(f.name || '');
+          String(cur.name || '') !== String(f.name || '') ||
+          prevIncludeDot !== nextIncludeDot;
 
         if (f.id && String(f.id).trim()) cur.id = String(f.id).trim();
         cur.name = f.name;
@@ -2471,8 +2755,6 @@
         }
         this._clampFillCityLabelOffsets(cur);
 
-        // Red dots are now embedded in labels - no separate sync needed
-
         if (needLabelRebuild && cur.labelMarker && this._fillLabelLayer) {
           try {
             this._fillLabelLayer.removeLayer(cur.labelMarker);
@@ -2504,6 +2786,7 @@
             this._fillLabelLayer.removeLayer(cur.labelMarker);
           } catch (_) {}
         }
+        if (cur.labelMarker) this._applyCityFillLabelVisuals(cur);
         this._updateFillLabelLayerVisibility();
       });
 
@@ -2517,7 +2800,7 @@
       const isCapital = !!o.isCapital;
       const rank = (typeof o.rank === 'number' && !Number.isNaN(o.rank)) ? o.rank : 10;
       const showLabel = o.showLabel !== false;
-      const showDot = o.showDot !== false && isCapital;
+      const showDot = isCapital ? (o.showDot !== false) : !!o.showDot;
 
       const id = (o.id && String(o.id).trim())
         ? String(o.id).trim()
@@ -2566,8 +2849,8 @@
         }
       }
 
-      // No separate styling functions needed - using Global CSS styling
       this._cityHighlights.push(entry);
+      this._applyCityFillLabelVisuals(entry);
       this._refreshList();
     }
 
@@ -3645,13 +3928,10 @@
           '<button id="ch-close" class="ch-close-btn">\u2715</button>' +
         '</div>' +
 
-        // ── Base map: Custom + Satellite + Dark + Light ──────────────────────
+        // ── Base map: single catalog-driven style (Scene / Home templates) ──
         '<div class="ch-section-label">BASE MAP</div>' +
         '<div class="ch-base-row" id="ch-base-row">' +
-          '<button class="ch-base-btn ch-base-btn--active" data-base="mb_basemap">BASEMAP</button>' +
-          '<button class="ch-base-btn" data-base="mb_satellite">SAT</button>' +
-          '<button class="ch-base-btn" data-base="mb_dark">DARK</button>' +
-          '<button class="ch-base-btn" data-base="mb_light">LIGHT</button>' +
+          '<button type="button" class="ch-base-btn ch-base-btn--active" data-base="mb_basemap">BASEMAP</button>' +
         '</div>' +
         '<div class="ch-base-label-offline">Provider set in config</div>' +
 
@@ -3701,13 +3981,11 @@
       // ── Base map buttons ───────────────────────────────────────────────────
       panel.querySelectorAll('.ch-base-btn').forEach(b => {
         b.addEventListener('click', () => {
-          const target = b.dataset.base;
-          const wantUi = target === 'mb_satellite' ? 'satellite' : (target === 'mb_dark' ? 'dark' : (target === 'mb_light' ? 'light' : 'basemap'));
           const app = window._appInstance || window.app;
           if (app && typeof app._confirmCrossFamilyBasemapSwitch === 'function') {
-            if (!app._confirmCrossFamilyBasemapSwitch(wantUi)) return;
+            if (!app._confirmCrossFamilyBasemapSwitch('basemap')) return;
           }
-          this.switchBasemap(target);
+          this.switchBasemap('mb_basemap');
         });
       });
 
@@ -4309,7 +4587,7 @@
           colorIn.addEventListener('click', (ev) => ev.stopPropagation());
           colorIn.addEventListener('input', () => {
             c.color = colorIn.value;
-            // Styling comes from unified Global CSS system
+            this._applyCityFillLabelVisuals(c);
             this._notifyScenePresetDirty();
           });
           colorWrap.appendChild(colorIn);
@@ -4337,7 +4615,7 @@
             opRange.value = String(v);
             opVal.textContent = v + '%';
             c.opacity = v / 100;
-            // Styling comes from unified Global CSS system
+            this._applyCityFillLabelVisuals(c);
             this._syncChFillOpacVisual(opRange);
             this._notifyScenePresetDirty();
           };
@@ -4364,7 +4642,7 @@
           }, false));
           row.appendChild(mkToggle(c.showDot !== false, 'Show marker dot on map', () => {
             c.showDot = !c.showDot;
-            // Red dots are now embedded in labels - no separate sync needed
+            this._rebuildCityFillLabelMarker(c);
             this._notifyScenePresetDirty();
           }, false));
           row.appendChild(mkToggle(false, 'Not used for city highlights', () => {}, true));

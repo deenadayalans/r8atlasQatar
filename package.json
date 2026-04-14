@@ -16,6 +16,7 @@
     "cache-world": "node scripts/cache-tiles.js --region world --maxzoom 6",
     "gen-presets": "node scripts/generate-random-presets.js --basemap=basemap --zoom=mix",
     "gen-presets:slots": "node scripts/generate-random-presets.js --basemap=basemap --zoom=mix --count=4 --clean",
+    "seed:dev-users": "node scripts/seed-dev-users.js",
     "test:workflow:db": "node scripts/test-db-workflow.js",
     "test:workflow:file": "node scripts/test-file-workflow.js",
     "hash-file-auth-password": "node scripts/hash-file-auth-password.js",

@@ -74,10 +74,35 @@ window.TOUCH_CONFIG = {
 
     // Basemap engine used across the app:
     // 'mapbox'  = Mapbox GL (custom styles, satellite, tilt, country fills). Needs token + good network.
+    //   Full Mapbox pipeline in country-highlight + map-core; unchanged when this is 'mapbox'.
+    // 'esri'    = Leaflet raster tiles from ArcGIS Online MapServer URLs (see esriBasemap.tileTemplates).
+    //   Map Style buttons still switch street / imagery / gray variants; no Mapbox token required.
     // 'leaflet' = Leaflet raster only via this app’s /tiles/... proxy (dark/light/sat/ref). Most reliable
     //   on kiosks or when Mapbox stays black / slow; you lose Mapbox-only features (vector tilt, fills).
     // UI still shows Dark / Sat / Light; provider is config-only.
     basemapProvider: 'mapbox',
+
+    // Used when basemapProvider is 'esri'. Tile URLs use Leaflet placeholders {z} {x} {y} (Esri order is {z}/{y}/{x}).
+    // Defaults: World Street Map, World Imagery, World Dark Gray, World Light Gray (ArcGIS Online).
+    // Alternate example (city polygons demo, not a full world basemap):
+    //   'https://sampleserver6.arcgisonline.com/arcgis/rest/services/SampleWorldCities/MapServer/tile/{z}/{y}/{x}'
+    esriBasemap: {
+      maxZoom: 19,
+      // Used by Scene panel “Esri styles” picker (ArcGIS Online tiled MapServers only).
+      catalog: {
+        enabled: true,
+        servicesBaseUrl: 'https://services.arcgisonline.com/arcgis/rest/services',
+        folders: ['Canvas', 'Ocean', 'Polar', 'Reference', 'Specialty', 'Elevation'],
+        sessionCacheTtlMs: 3600000,
+        catalogVerifyConcurrency: 8
+      },
+      tileTemplates: {
+        basemap: 'https://services.arcgisonline.com/arcgis/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        satellite: 'https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        dark: 'https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        light: 'https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+      }
+    },
 
     // When true (default): camera follows broadcast mode — OFFLINE/rehearse (Scene panel open) = flat map for
     // lining up labels/markers; ON AIR (panel closed) = tilt allowed for viewers (vectorTiltControl).
@@ -106,6 +131,15 @@ window.TOUCH_CONFIG = {
       // Tune per asset if the pole still shows or the flag is clipped.
       frameCrop: { left: 0.07, top: 0.06, right: 0.07, bottom: 0.24 }
     },
+
+    // Live Data / map toolbar HTML markers: shrink when zoomed out to reduce clutter.
+    // scale = clamp( min, max, growFactor^(mapZoom - referenceZoom) ). Omit hideBelowZoom to always show (tiny when zoomed out).
+    liveToolbarMarkerZoomEnabled: true,
+    liveToolbarMarkerZoomReference: 12,
+    liveToolbarMarkerZoomGrowFactor: 1.11,
+    liveToolbarMarkerZoomScaleMin: 0.14,
+    liveToolbarMarkerZoomScaleMax: 1.12,
+    liveToolbarMarkerHideBelowZoom: null,
 
     // Mapbox GL vector basemap only: small Leaflet control (▲ ▼ N) to tilt / flatten / reset north.
     // Pan and zoom stay on Leaflet; pitch uses gl.easeTo (GL canvas stays non-interactive to avoid gesture fights).
@@ -318,7 +352,7 @@ window.TOUCH_CONFIG = {
     // Base map: shown when you launch the URL; also used for new scenes.
     // Home button loads the scene set as Home in the Save tab (or simple default if none).
     // ---------------------------------------------------------
-    // 'basemap' = custom Mapbox style from config; 'satellite' = mapboxSatelliteStyleUrl (or default sat)
+    // Single catalog-driven basemap; first paint uses Mapbox streets-v12 until a style is saved.
     defaultBasemap: 'basemap',
     defaultGreyscale: false,
     // 0..100 (only relevant when greyscale is on)
@@ -380,8 +414,10 @@ window.TOUCH_CONFIG = {
     zoomButtonStep: 0.5,
     // Fly-style zoom (buttons + wheel): duration in seconds; lower = snappier.
     // Two-finger pinch: same zoomSnap as wheel; live + release use setZoomAround (no flyTo — avoids re-center pan).
-    zoomFlyDuration: 0.4,
+    zoomFlyDuration: 0.75,
     zoomFlyEaseLinearity: 0.25,
+    // Mapbox vector only: toolbar / corner +/- use Leaflet flyTo for this long (seconds). Esri/raster stays instant.
+    zoomButtonFlyDuration: 0.55,
 
     // Default camera fly length (seconds) when localStorage has no `touch_preset_fly_duration_sec` yet.
     // Basemap → Fly duration slider (0.5–6 s) persists there. Legacy `presetFlyFixedDurationSeconds` is a fallback alias.
@@ -574,15 +610,13 @@ window.TOUCH_CONFIG = {
     // When set, extra "MB DARK / MB LIGHT / MB SAT" basemap buttons appear in the
     // Map Style panel — Mapbox tiles have accurate, up-to-date political borders.
     // Leave blank ('') to use free CartoDB/ArcGIS tiles instead.
-    // Qatar startup “street” basemap: use Mapbox’s official streets (readable roads, correct land/water).
-    // A broken custom Studio style (wrong fill-color / filters) can look like neon green land + Qatar same as water;
-    // fix that in Studio or paste your style id here after correcting layers.
+    // Optional Mapbox style URLs — also listed under Home → Mapbox → "From config.js" when non-empty.
+    // Qatar vs world: see TOUCH_getMapboxBasemapStyleUrl() and map.startupView ('qatar' | 'world').
     mapboxQatarStyleUrl: 'mapbox://styles/mapbox/streets-v12',
-    // Optional custom Mapbox style URL used for vector basemap (CUSTOM) when startupView is 'world' or qatar URL is empty.
-    // Dark/Light still use Mapbox defaults; satellite uses mapboxSatelliteStyleUrl.
-    mapboxStyleUrl: 'mapbox://styles/deenadayalans/cmmrmbws6003u01sb8ok74p90',
-    // Custom Mapbox style for SATELLITE (replaces default mapbox://styles/mapbox/satellite-v9).
-    mapboxSatelliteStyleUrl: 'mapbox://styles/deenadayalans/cmmo0534g003v01sg9ncr7lhs',
+    mapboxStyleUrl: '',
+    mapboxSatelliteStyleUrl: '',
+    // Extra named styles for the same dropdown: { label: 'My Studio style', url: 'mapbox://styles/…' } or https://… JSON.
+    mapboxCustomStylePresets: [],
     // If true, automatically fall back to default Mapbox base styles when
     // custom mapboxStyleUrl fails. Keep false to strictly use your style.
     allowMapboxStyleFallback: true,
@@ -844,32 +878,10 @@ window.TOUCH_CONFIG = {
 };
 
 /**
- * 'satellite' | 'basemap' | 'dark' | 'light' — persisted Scene panel basemap choice + fallbacks.
- * Defined on window so MapCore / CountryHighlight can run before App exists.
+ * Single logical basemap slot (`basemap`). Legacy satellite/dark/light values in storage are ignored here;
+ * style URL comes from `touch_basemap_settings.basemap` + MapCore startup resolution.
  */
 window.TOUCH_getPersistedDefaultBasemapType = function TOUCH_getPersistedDefaultBasemapType() {
-  try {
-    const jsonRaw = localStorage.getItem('touch_basemap_settings');
-    if (jsonRaw) {
-      const b = JSON.parse(jsonRaw);
-      if (b && b.basemap && (b.basemap.type === 'sat' || b.basemap.type === 'satellite' || b.basemap.type === 'basemap' || b.basemap.type === 'dark' || b.basemap.type === 'light')) {
-        if (b.basemap.type === 'sat' || b.basemap.type === 'satellite') return 'satellite';
-        if (b.basemap.type === 'dark') return 'dark';
-        if (b.basemap.type === 'light') return 'light';
-        return 'basemap';
-      }
-    }
-    const saved = localStorage.getItem('touch_default_basemap');
-    if (saved === 'satellite' || saved === 'sat') return 'satellite';
-    if (saved === 'dark') return 'dark';
-    if (saved === 'light') return 'light';
-    if (saved === 'basemap') return 'basemap';
-  } catch (_) {}
-  const cfgMap = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
-  const d = (cfgMap && cfgMap.defaultBasemap) || 'basemap';
-  if (d === 'satellite' || d === 'sat') return 'satellite';
-  if (d === 'dark') return 'dark';
-  if (d === 'light') return 'light';
   return 'basemap';
 };
 
@@ -930,8 +942,9 @@ window.TOUCH_getStartupMapView = function TOUCH_getStartupMapView() {
 };
 
 /**
- * Mapbox style for “custom / BASEMAP” vector layer: mapboxQatarStyleUrl when map.startupView is 'qatar',
- * otherwise mapboxStyleUrl. Empty qatar URL falls back to mapboxStyleUrl.
+ * Mapbox style for the BASEMAP slot when nothing is saved in touch_basemap_settings yet:
+ * mapboxQatarStyleUrl when map.startupView is not 'world', else mapboxStyleUrl.
+ * Home dropdown also lists these (and mapboxCustomStylePresets) explicitly.
  */
 window.TOUCH_getMapboxBasemapStyleUrl = function TOUCH_getMapboxBasemapStyleUrl() {
   try {
@@ -946,4 +959,18 @@ window.TOUCH_getMapboxBasemapStyleUrl = function TOUCH_getMapboxBasemapStyleUrl(
     return '';
   }
 };
+
+/** Scene panel: optional override of `map.basemapProvider` (mapbox | esri | leaflet). Requires page reload to apply. */
+(function TOUCH_applyStoredBasemapEnginePref() {
+  try {
+    const raw = localStorage.getItem('touch_map_engine_prefs_v1');
+    if (!raw) return;
+    const o = JSON.parse(raw);
+    const p = o && String(o.basemapProvider || '').toLowerCase();
+    if (p !== 'mapbox' && p !== 'esri' && p !== 'leaflet') return;
+    window.TOUCH_CONFIG = window.TOUCH_CONFIG || {};
+    window.TOUCH_CONFIG.map = window.TOUCH_CONFIG.map || {};
+    window.TOUCH_CONFIG.map.basemapProvider = p;
+  } catch (_) {}
+})();
 

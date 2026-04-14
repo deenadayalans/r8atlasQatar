@@ -128,53 +128,39 @@ const TouchBasemapMbMarkerLayer = L.Layer.extend({
   }
 });
 
+/** Default Mapbox vector style when nothing is persisted (catalog-only; no preset slots). */
+const TOUCH_DEFAULT_MAPBOX_STYLE_URL = 'mapbox://styles/mapbox/streets-v12';
+
 /**
- * First vector style URL + flags matching persisted CUSTOM vs SATELLITE (avoids custom→sat flash on refresh).
+ * First vector style URL + flags: persisted `touch_basemap_settings` URI (Mapbox), else config/local, else streets-v12.
  */
 function resolveStartupVectorStyleAndMeta(chCfg) {
-  const base = typeof window.TOUCH_getPersistedDefaultBasemapType === 'function'
-    ? window.TOUCH_getPersistedDefaultBasemapType()
-    : 'basemap';
-  const wantSat = base === 'satellite';
-  const wantDark = base === 'dark';
-  const wantLight = base === 'light';
   const localStyles = (chCfg && chCfg.localVectorStyles) || {};
   const localEnabled = chCfg ? chCfg.localVectorEnabled !== false : true;
   const customMapboxStyle =
     typeof window.TOUCH_getMapboxBasemapStyleUrl === 'function'
       ? window.TOUCH_getMapboxBasemapStyleUrl()
       : chCfg && chCfg.mapboxStyleUrl;
-  const customSatStyle = chCfg && chCfg.mapboxSatelliteStyleUrl;
-  if (wantSat) {
-    const satUrl = (typeof customSatStyle === 'string' && customSatStyle.trim())
-      ? customSatStyle.trim()
-      : 'mapbox://styles/mapbox/satellite-v9';
-    return {
-      styleUrl: satUrl,
-      usedLocalVector: false,
-      mapClassSatellite: true
-    };
-  }
-  if (wantDark) {
-    return {
-      styleUrl: 'mapbox://styles/mapbox/dark-v11',
-      usedLocalVector: false,
-      mapClassSatellite: false
-    };
-  }
-  if (wantLight) {
-    return {
-      styleUrl: 'mapbox://styles/mapbox/light-v11',
-      usedLocalVector: false,
-      mapClassSatellite: false
-    };
-  }
+  let lsBasemapUrl = '';
+  try {
+    const rawBm = localStorage.getItem('touch_basemap_settings');
+    if (rawBm) {
+      const parsed = JSON.parse(rawBm);
+      const bm0 = parsed && parsed.basemap && typeof parsed.basemap === 'object' ? parsed.basemap : {};
+      const prov = String(bm0.basemapProvider || '').toLowerCase();
+      const u = String(bm0.basemapUri || bm0.mapboxStyleUrl || '').trim();
+      if (u && /^mapbox:\/\//i.test(u) && (prov === '' || prov === 'mapbox')) lsBasemapUrl = u;
+    }
+  } catch (_) {}
   const localBasemap = (localStyles.mb_basemap || localStyles.basemap || '').trim();
-  let styleUrl = (localEnabled && localBasemap) ? localBasemap : null;
-  if (!styleUrl && customMapboxStyle) styleUrl = customMapboxStyle;
-  if (!styleUrl) styleUrl = 'mapbox://styles/mapbox/dark-v11';
+  let styleUrl = lsBasemapUrl || ((localEnabled && localBasemap) ? localBasemap : null);
+  if (!styleUrl && typeof customMapboxStyle === 'string' && customMapboxStyle.trim()) {
+    styleUrl = customMapboxStyle.trim();
+  }
+  if (!styleUrl) styleUrl = TOUCH_DEFAULT_MAPBOX_STYLE_URL;
   const usedLocalVector = !!(localEnabled && localBasemap && styleUrl === localBasemap);
-  return { styleUrl, usedLocalVector, mapClassSatellite: false };
+  const mapClassSatellite = styleUrl.indexOf('satellite') >= 0 && styleUrl.indexOf('mapbox://styles/mapbox/') === 0;
+  return { styleUrl, usedLocalVector, mapClassSatellite };
 }
 
 // Inland nudges for coastal cities (optional; use config mapLabelOffsets.cities for overrides).
@@ -307,6 +293,230 @@ class MapCore {
     return o;
   }
 
+  /**
+   * Normalizes TOUCH_CONFIG.map.basemapProvider for basemap engine selection.
+   * @returns {'mapbox' | 'esri' | 'leaflet'}
+   */
+  static normalizeBasemapProvider(raw) {
+    const p = String(raw || 'leaflet').toLowerCase();
+    if (p === 'mapbox') return 'mapbox';
+    if (p === 'esri') return 'esri';
+    return 'leaflet';
+  }
+
+  /**
+   * Engine for basemap switches and MapCore init: prefers `touch_basemap_settings.basemap.basemapProvider`
+   * (story bundle / Scene panel) over `TOUCH_CONFIG.map.basemapProvider`, so a Mapbox story is not
+   * rendered with Esri tiles when a global pref (e.g. touch_map_engine_prefs_v1) still says esri.
+   * @returns {'mapbox' | 'esri' | 'leaflet'}
+   */
+  static getEffectiveBasemapProvider() {
+    const cfgRaw =
+      window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.basemapProvider != null
+        ? String(window.TOUCH_CONFIG.map.basemapProvider)
+        : 'leaflet';
+    try {
+      const rawLs = localStorage.getItem('touch_basemap_settings');
+      if (rawLs) {
+        const o = JSON.parse(rawLs);
+        const bm = o && o.basemap && typeof o.basemap === 'object' ? o.basemap : null;
+        const p = bm && bm.basemapProvider != null ? String(bm.basemapProvider).trim() : '';
+        if (p) {
+          return MapCore.normalizeBasemapProvider(p);
+        }
+      }
+    } catch (_) {
+      /* ignore */
+    }
+    return MapCore.normalizeBasemapProvider(cfgRaw);
+  }
+
+  /** Legacy scene types fold to a single catalog-driven slot (`basemap`). */
+  static normalizePersistedSceneBasemapType(raw) {
+    const x = String(raw || 'basemap').toLowerCase();
+    if (x === 'satellite' || x === 'sat' || x === 'mb_satellite' || x === 'dark' || x === 'mb_dark' || x === 'light' || x === 'mb_light') {
+      return 'basemap';
+    }
+    if (x === 'mb_basemap' || x === 'custom') return 'basemap';
+    return 'basemap';
+  }
+
+  /**
+   * Normalize persisted `touch_basemap_settings.basemap` for exports / story bundles:
+   * keeps `basemapUri` and `mapboxStyleUrl` in sync, `basemapName` and `basemapStyleName` in sync.
+   * @param {Record<string, unknown>} bm
+   */
+  static syncBasemapCanonicalFields(bm) {
+    if (!bm || typeof bm !== 'object') return;
+    const slot = MapCore.normalizePersistedSceneBasemapType(bm.type);
+    bm.type = slot;
+    const uri = String(bm.basemapUri || bm.mapboxStyleUrl || '').trim();
+    if (uri) {
+      bm.basemapUri = uri;
+      bm.mapboxStyleUrl = uri;
+      if (/^mapbox:\/\//i.test(uri)) {
+        bm.basemapProvider = MapCore.normalizeBasemapProvider('mapbox');
+      } else if (/^https:\/\//i.test(uri)) {
+        bm.basemapProvider = MapCore.normalizeBasemapProvider('esri');
+      }
+    } else {
+      delete bm.basemapUri;
+      delete bm.mapboxStyleUrl;
+    }
+    const name = String(bm.basemapName || bm.basemapStyleName || '').trim();
+    if (name) {
+      bm.basemapName = name;
+      bm.basemapStyleName = name;
+    } else {
+      delete bm.basemapName;
+      delete bm.basemapStyleName;
+    }
+    if (bm.basemapProvider != null && String(bm.basemapProvider).trim() !== '') {
+      bm.basemapProvider = MapCore.normalizeBasemapProvider(bm.basemapProvider);
+    }
+  }
+
+  /**
+   * Maps persisted basemap type (from TOUCH_getPersistedDefaultBasemapType) to internal mb_* keys.
+   */
+  static persistedBasemapTypeToMbBaseKey(persisted) {
+    void persisted;
+    return 'mb_basemap';
+  }
+
+  /**
+   * ArcGIS Online tiled MapServer template for Leaflet (`{z}/{y}/{x}`).
+   * Override via TOUCH_CONFIG.map.esriBasemap.tileTemplates.
+   */
+  static getEsriBasemapTileUrlForMbKey(mbKey) {
+    const slot = mbKey === 'mb_satellite' ? 'satellite' : mbKey === 'mb_dark' ? 'dark' : mbKey === 'mb_light' ? 'light' : 'basemap';
+    const U = window.TOUCH_esriBasemapCatalog;
+    if (U && typeof U.getResolvedEsriTileUrlForSlot === 'function') {
+      return U.getResolvedEsriTileUrlForSlot(slot);
+    }
+    const overrides = MapCore.getEsriTileOverridesFromStorage();
+    const fromLs = typeof overrides[slot] === 'string' && overrides[slot].trim() ? overrides[slot].trim() : '';
+    if (fromLs) return fromLs;
+    const map = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map) || {};
+    const eb = map.esriBasemap || {};
+    const t = eb.tileTemplates || {};
+    const defaults = {
+      basemap: 'https://services.arcgisonline.com/arcgis/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      satellite: 'https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      dark: 'https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      light: 'https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'
+    };
+    const pick = (k) => {
+      const u = t[k];
+      return typeof u === 'string' && u.trim() ? u.trim() : '';
+    };
+    if (slot === 'satellite') return pick('satellite') || defaults.satellite;
+    if (slot === 'dark') return pick('dark') || defaults.dark;
+    if (slot === 'light') return pick('light') || defaults.light;
+    return pick('basemap') || defaults.basemap;
+  }
+
+  /**
+   * Extra L.tileLayer options for Esri (maxZoom, optional subdomains for `{s}` URLs).
+   * When `mapMaxZoomCap` is set, layer maxZoom is min(config, cap) so Leaflet never targets zoom
+   * levels the map cannot use (avoids intermittent blank/gray tiles after zoom).
+   */
+  static getEsriTileLayerExtraOptions(mapMaxZoomCap) {
+    const map = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map) || {};
+    const eb = map.esriBasemap || {};
+    const raw = Number.isFinite(Number(eb.maxZoom)) ? Math.max(2, Math.min(23, Number(eb.maxZoom))) : 19;
+    const cap = Number.isFinite(Number(mapMaxZoomCap)) ? Math.max(2, Math.min(23, Number(mapMaxZoomCap))) : null;
+    const maxZoom = cap != null ? Math.min(raw, cap) : raw;
+    const o = { maxZoom };
+    if (Array.isArray(eb.subdomains) && eb.subdomains.length) {
+      o.subdomains = eb.subdomains.map(String).join('');
+    }
+    return o;
+  }
+
+  /** UI / Scene slot → `tileTemplates` key. */
+  static esriSlotFromSceneBase(dataBase) {
+    const U = window.TOUCH_esriBasemapCatalog;
+    if (U && typeof U.esriSlotFromSceneBase === 'function') return U.esriSlotFromSceneBase(dataBase);
+    const b = String(dataBase || 'basemap').toLowerCase();
+    if (b === 'satellite' || b === 'sat') return 'satellite';
+    if (b === 'dark') return 'dark';
+    if (b === 'light') return 'light';
+    return 'basemap';
+  }
+
+  static esriMbKeyFromSlot(slot) {
+    const s = String(slot || 'basemap').toLowerCase();
+    if (s === 'satellite') return 'mb_satellite';
+    if (s === 'dark') return 'mb_dark';
+    if (s === 'light') return 'mb_light';
+    return 'mb_basemap';
+  }
+
+  /** Per-slot Esri tile URL overrides (`touch_basemap_settings.basemap.esriTileByType`). Merged in `getEsriBasemapTileUrlForMbKey`. */
+  static getEsriTileOverridesFromStorage() {
+    const U = window.TOUCH_esriBasemapCatalog;
+    if (U && typeof U.getEsriTileOverridesFromStorage === 'function') {
+      return U.getEsriTileOverridesFromStorage();
+    }
+    try {
+      const raw = localStorage.getItem('touch_basemap_settings');
+      if (!raw) return {};
+      const p = JSON.parse(raw);
+      const et = p && p.basemap && p.basemap.esriTileByType;
+      if (et && typeof et === 'object') return et;
+    } catch (_) {}
+    return {};
+  }
+
+  /**
+   * Persist Esri tile template for a Scene basemap slot (`basemap` | `satellite` | `dark` | `light`).
+   * Pass null/empty url to clear override for that slot (falls back to config.js defaults).
+   */
+  static persistEsriTileOverride(slot, templateUrl) {
+    const U = window.TOUCH_esriBasemapCatalog;
+    if (U && typeof U.persistEsriTileOverride === 'function') {
+      U.persistEsriTileOverride(slot, templateUrl);
+      return;
+    }
+    const s = MapCore.esriSlotFromSceneBase(slot);
+    const KEY = 'touch_basemap_settings';
+    try {
+      const raw = localStorage.getItem(KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      const base = parsed && typeof parsed === 'object' ? parsed : {};
+      const bm0 = base.basemap && typeof base.basemap === 'object' ? base.basemap : { type: 'basemap' };
+      const bm = { ...bm0 };
+      const prev = bm.esriTileByType && typeof bm.esriTileByType === 'object' ? { ...bm.esriTileByType } : {};
+      const u = templateUrl != null ? String(templateUrl).trim() : '';
+      if (!u) delete prev[s];
+      else prev[s] = u;
+      if (Object.keys(prev).length) bm.esriTileByType = prev;
+      else delete bm.esriTileByType;
+      localStorage.setItem(KEY, JSON.stringify({ ...base, basemap: bm }));
+    } catch (_) {}
+  }
+
+  /**
+   * ArcGIS Online tiled MapServer catalog (Scene panel Esri style list).
+   * @returns {Promise<Array<{ id: string, name: string, tileTemplate: string }>>}
+   */
+  static async fetchEsriBasemapCatalogFromArcgisOnline(catOpts) {
+    const U = window.TOUCH_esriBasemapCatalog;
+    if (U && typeof U.fetchEsriBasemapCatalogFromArcgisOnline === 'function') {
+      return U.fetchEsriBasemapCatalogFromArcgisOnline(catOpts);
+    }
+    return [];
+  }
+
+  static async loadEsriBasemapCatalog() {
+    const U = window.TOUCH_esriBasemapCatalog;
+    if (U && typeof U.loadEsriBasemapCatalog === 'function') {
+      return U.loadEsriBasemapCatalog();
+    }
+    return [];
+  }
+
   constructor() {
     this.map = null;
     this.allDrawings = [];
@@ -314,7 +524,8 @@ class MapCore {
     this._basemapFadeEnabled = false;
     this._cityLabelsLoadRunId = 0;
     this._mapViewPersistTimer = null;
-    this._vectorTiltLeafletControl = null;
+    /** Single bottom-left Leaflet control: vector tilt (▲▼N) + corner zoom (+/−). */
+    this._mapCornerDockControl = null;
     /** @type {null | 'graphics' | 'free'} */
     this._mapCameraModeOverride = null;
     this._tiltLabelSyncBoundGl = null;
@@ -437,12 +648,6 @@ class MapCore {
     }
     this.map = L.map('map', mapInit);
 
-    // Store original bounds for suspension during zoom to prevent label drift
-    this._originalBounds = qatarBounds || (constrainWorld ? worldBounds : null);
-    this._originalViscosity = qatarBounds
-      ? mapInit.maxBoundsViscosity
-      : worldViscosity;
-
     this._onBasemapLabelPanZoom = () => {
       if (typeof this._refreshBasemapLabelMarkerPositionsFromOffsets === 'function') {
         this._refreshBasemapLabelMarkerPositionsFromOffsets();
@@ -511,12 +716,18 @@ class MapCore {
         wheelZoomAccum = 0;
         const snapped = Math.round(newZoom / zoomSnap) * zoomSnap;
         const clamped = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), snapped));
-        // Suspend bounds during flyTo to prevent label drift
-        this._suspendBounds();
-        const flyToPromise = map.flyTo(map.getCenter(), clamped, { duration: zoomFlyDuration, easeLinearity: zoomFlyEase });
-        flyToPromise.once('moveend', () => {
-          this._restoreBounds();
-        });
+        try {
+          const c = map.getCenter();
+          map.flyTo(c, clamped, { duration: zoomFlyDuration, easeLinearity: zoomFlyEase });
+          this._scheduleViewportSyncAfterMapAnimation(map, zoomFlyDuration);
+        } catch (_) {
+          try {
+            map.setZoomAround(map.getCenter(), clamped, { animate: false });
+          } catch (_) {}
+          try {
+            this.bumpMapViewportSync();
+          } catch (_) {}
+        }
       }, 50);
     }, { passive: false, capture: true });
 
@@ -529,8 +740,13 @@ class MapCore {
     touchZoomHandler.disable = () => {
       this._pinchZoomAllowed = false;
       this._pinchActive = false;
+      this._pinchPanMode = false;
+      this._pinchPanLastMid = null;
     };
     this._pinchActive = false;
+    this._pinchPanMode = false;
+    this._pinchPanLastMid = null;
+    this._pinchMid0 = null;
     this._pinchD0 = 0;
     this._pinchZ0 = 0;
     this._pinchLatLng = null;
@@ -553,26 +769,99 @@ class MapCore {
       const t1 = e.touches[1];
       this._pinchD0 = pinchDistance(t0, t1);
       if (this._pinchD0 < 8) return;
+      this._pinchPanMode = false;
+      this._pinchPanLastMid = null;
+      this._pinchMid0 = pinchMidContainerPoint(t0, t1, wheelZoomContainer);
       this._pinchActive = true;
       this._pinchZ0 = map.getZoom();
       const cp = pinchMidContainerPoint(t0, t1, wheelZoomContainer);
       this._pinchLatLng = map.containerPointToLatLng(cp);
     };
+    const pinchSyncGl = () => {
+      try {
+        this.bumpMapViewportSync();
+      } catch (_) {}
+      try {
+        const gl = this._getActiveVectorMap();
+        if (gl && typeof gl.triggerRepaint === 'function') gl.triggerRepaint();
+      } catch (_) {}
+      requestAnimationFrame(() => {
+        try {
+          this.bumpMapViewportSync();
+        } catch (_) {}
+        try {
+          const gl = this._getActiveVectorMap();
+          if (gl && typeof gl.triggerRepaint === 'function') gl.triggerRepaint();
+        } catch (_) {}
+      });
+    };
     const onPinchMove = (e) => {
-      if (!this._pinchActive || !this._pinchZoomAllowed || e.touches.length < 2) return;
-      e.preventDefault();
+      if (!this._pinchZoomAllowed || !e.touches || e.touches.length < 2) return;
+
+      // Two-finger slide (constant spacing): Leaflet has no native two-finger pan when touchZoom is custom.
+      if (this._pinchPanMode) {
+        e.preventDefault();
+        const map = this.map;
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const midCur = pinchMidContainerPoint(t0, t1, wheelZoomContainer);
+        const last = this._pinchPanLastMid;
+        if (last) {
+          const dx = midCur.x - last.x;
+          const dy = midCur.y - last.y;
+          if (dx * dx + dy * dy > 0.25) {
+            map.panBy(L.point(dx, dy), { animate: false });
+          }
+        }
+        this._pinchPanLastMid = midCur;
+        return;
+      }
+
+      if (!this._pinchActive) return;
+
       const map = this.map;
       const t0 = e.touches[0];
       const t1 = e.touches[1];
       const d = pinchDistance(t0, t1);
-      if (this._pinchD0 < 1) return;
+      const midCur = pinchMidContainerPoint(t0, t1, wheelZoomContainer);
+      if (this._pinchD0 < 1 || !this._pinchMid0) return;
+
+      const scaleDelta = Math.abs(Math.log2((d / this._pinchD0) || 1));
+      const midMove = Math.hypot(midCur.x - this._pinchMid0.x, midCur.y - this._pinchMid0.y);
+
+      // Midpoint moves a lot but finger spacing barely changes → pan, not pinch.
+      if (scaleDelta < 0.028 && midMove > 12) {
+        this._pinchActive = false;
+        this._pinchPanMode = true;
+        this._pinchPanLastMid = L.point(this._pinchMid0.x, this._pinchMid0.y);
+        e.preventDefault();
+        map.panBy(L.point(midCur.x - this._pinchPanLastMid.x, midCur.y - this._pinchPanLastMid.y), { animate: false });
+        this._pinchPanLastMid = midCur;
+        return;
+      }
+
+      // Pinch-zoom: only block browser scroll when spacing is actually changing (avoids killing 2-finger pan).
+      if (scaleDelta < 0.014) return;
+
+      e.preventDefault();
       const z = this._pinchZ0 + Math.log2(d / this._pinchD0);
       const clamped = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), z));
       map.setZoomAround(this._pinchLatLng, clamped, { animate: false });
     };
-    const onPinchEnd = () => {
+    const onPinchEnd = (e) => {
+      if (e && e.touches && e.touches.length >= 2) return;
+
+      if (this._pinchPanMode) {
+        this._pinchPanMode = false;
+        this._pinchPanLastMid = null;
+        this._pinchMid0 = null;
+        pinchSyncGl();
+        return;
+      }
+
       if (!this._pinchActive) return;
       this._pinchActive = false;
+      this._pinchMid0 = null;
       const map = this.map;
       const z = map.getZoom();
       const snapped = Math.round(z / zoomSnap) * zoomSnap;
@@ -582,6 +871,7 @@ class MapCore {
       if (anchor && Math.abs(clamped - z) > 1e-5) {
         map.setZoomAround(anchor, clamped, { animate: false });
       }
+      pinchSyncGl();
     };
     wheelZoomContainer.addEventListener('touchstart', onPinchStart, { passive: true, capture: true });
     wheelZoomContainer.addEventListener('touchmove', onPinchMove, { passive: false, capture: true });
@@ -603,8 +893,9 @@ class MapCore {
 
     const mapCfg = window.TOUCH_CONFIG?.map || {};
     const chCfg = window.TOUCH_CONFIG?.countryHighlights || {};
-    const provider = (mapCfg.basemapProvider || 'leaflet').toLowerCase();
-    const preferVector = provider === 'mapbox';
+    const basemapEngine = MapCore.getEffectiveBasemapProvider();
+    const preferVector = basemapEngine === 'mapbox';
+    const useEsri = basemapEngine === 'esri';
     const canUseGL = !!(window.L && (window.L.mapboxGL || window.L.MapboxGL));
     const token = chCfg.mapboxToken || '';
     const startupVector = resolveStartupVectorStyleAndMeta(chCfg);
@@ -681,6 +972,16 @@ class MapCore {
       });
       this.tileLayer = this._glLayer;
       document.body.setAttribute('data-basemap-source', startupVector.usedLocalVector ? 'local-vector' : 'mapbox-vector');
+    } else if (useEsri) {
+      const persistedBm = typeof window.TOUCH_getPersistedDefaultBasemapType === 'function'
+        ? window.TOUCH_getPersistedDefaultBasemapType()
+        : 'basemap';
+      const mbKey = MapCore.persistedBasemapTypeToMbBaseKey(persistedBm);
+      const esriUrl = MapCore.getEsriBasemapTileUrlForMbKey(mbKey);
+      const esriExtra = MapCore.getEsriTileLayerExtraOptions(this.map.getMaxZoom());
+      this.tileLayer = L.tileLayer(esriUrl, { ...tileOpts, ...esriExtra, attribution: false }).addTo(this.map);
+      this._bindTileLayerEvents(this.tileLayer);
+      document.body.setAttribute('data-basemap-source', 'esri-raster');
     } else {
       this.tileLayer = L.tileLayer(tileURL, tileOpts).addTo(this.map);
       this._bindTileLayerEvents(this.tileLayer);
@@ -690,7 +991,17 @@ class MapCore {
     const mapEl = document.getElementById('map');
     if (mapEl) {
       mapEl.classList.remove('map-basemap-dark', 'map-basemap-satellite', 'map-basemap-light', 'map-basemap-basemap');
-      mapEl.classList.add(canInitVector && startupVector.mapClassSatellite ? 'map-basemap-satellite' : 'map-basemap-basemap');
+      if (canInitVector && startupVector.mapClassSatellite) {
+        mapEl.classList.add('map-basemap-satellite');
+      } else if (canInitVector && startupVector.styleUrl && startupVector.styleUrl.indexOf('mapbox://styles/mapbox/dark-v11') === 0) {
+        mapEl.classList.add('map-basemap-dark');
+      } else if (canInitVector && startupVector.styleUrl && startupVector.styleUrl.indexOf('mapbox://styles/mapbox/light-v11') === 0) {
+        mapEl.classList.add('map-basemap-light');
+      } else if (useEsri) {
+        mapEl.classList.add('map-basemap-basemap');
+      } else {
+        mapEl.classList.add('map-basemap-basemap');
+      }
     }
 
     // Pane for water overlay (sea tint): draw sea tint on ocean only. zIndex below land so land can mask.
@@ -772,8 +1083,11 @@ class MapCore {
 
     // ── Country highlight + base-map switcher ────────────────────────────
     if (window.countryHighlight) {
-      // Match persisted CUSTOM vs SATELLITE so app bootstrap switchBasemap() no-ops when layer is already correct.
-      window.countryHighlight._currentBase = startupVector.mapClassSatellite ? 'mb_satellite' : 'mb_basemap';
+      // Match persisted basemap so bootstrap switchBasemap() no-ops when the layer is already correct.
+      const persistedBm = typeof window.TOUCH_getPersistedDefaultBasemapType === 'function'
+        ? window.TOUCH_getPersistedDefaultBasemapType()
+        : 'basemap';
+      window.countryHighlight._currentBase = MapCore.persistedBasemapTypeToMbBaseKey(persistedBm);
       window.countryHighlight._lineColor = '#ffffff';
       window.countryHighlight.initialize(this.map);
     }
@@ -798,6 +1112,7 @@ class MapCore {
     // First paint often uses stale container metrics (100dvh, fonts, chrome). Re-sync so Mapbox’s canvas
     // matches device pixels — otherwise satellite/vector looks soft until a manual resize/pan.
     this.scheduleMapViewportSyncPasses();
+    this.addZoomControl();
 
     window.logger && window.logger.log('✨ Map initialized successfully', 'system');
   }
@@ -815,6 +1130,66 @@ class MapCore {
         if (gl && typeof gl.resize === 'function') gl.resize();
       }
     } catch (_) {}
+  }
+
+  /**
+   * mapbox-gl-leaflet: instant Leaflet zoom + `zoomAnimation: false` used to skip GL `_update` while
+   * `_zooming` (blank basemap). Library `_update` is patched too; this clears stuck flags and runs `_zoomEnd`.
+   */
+  _repairMapboxGlLeafletAfterInstantZoom() {
+    const layer = this._glLayer;
+    if (!layer || !this.map) return;
+    try {
+      if (layer._zooming) layer._zooming = false;
+    } catch (_) {}
+    try {
+      if (typeof layer._zoomEnd === 'function') layer._zoomEnd();
+    } catch (_) {
+      try {
+        if (typeof layer._update === 'function') layer._update();
+      } catch (_) {}
+    }
+  }
+
+  /**
+   * After flyTo / animated zoom, mapbox-gl-leaflet often needs an explicit resize + repaint or tiles stay
+   * blank until the user pans. Esri/raster only benefits from invalidateSize (cheap).
+   * @param {L.Map} map
+   * @param {number} durationSec Leaflet flyTo duration in seconds (used for timeout fallback).
+   */
+  _scheduleViewportSyncAfterMapAnimation(map, durationSec = 0.8) {
+    if (!map) return;
+    const dur = Math.max(0.15, Math.min(15, Number(durationSec) || 0.8));
+    const ms = Math.round(dur * 1000) + 280;
+    let settled = false;
+    let timer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer != null) {
+        try {
+          clearTimeout(timer);
+        } catch (_) {}
+        timer = null;
+      }
+      try {
+        map.off('moveend', onMoveEnd);
+      } catch (_) {}
+      try {
+        this.bumpMapViewportSync();
+      } catch (_) {}
+      try {
+        const gl = this._getActiveVectorMap();
+        if (gl && typeof gl.triggerRepaint === 'function') gl.triggerRepaint();
+      } catch (_) {}
+    };
+    const onMoveEnd = () => finish();
+    try {
+      timer = setTimeout(() => finish(), ms);
+      map.once('moveend', onMoveEnd);
+    } catch (_) {
+      finish();
+    }
   }
 
   /**
@@ -974,9 +1349,8 @@ class MapCore {
 
   setTileLayerWithFade(newTileLayer) {
     return this.runWithBasemapFade(() => {
-      if (this.tileLayer) {
-        this.tileLayer.off();
-      }
+      // Never `tileLayer.off()` here: Leaflet uses a `remove` listener to `map.off(getEvents())`;
+      // clearing all listeners leaves stale `zoom` handlers → _resetView after _map is null.
       if (this.tileLayer && this.map.hasLayer(this.tileLayer)) {
         this.map.removeLayer(this.tileLayer);
       }
@@ -1318,21 +1692,132 @@ class MapCore {
 
   // Utility methods for other modules
   addZoomControl() {
-    if (!this.map.zoomControl) {
-      this.map.addControl(L.control.zoom({
-        position: 'bottomright'
-      }));
+    this._refreshMapCornerDockControl();
+  }
+
+  _removeMapCornerDockControl() {
+    if (this.map && this._mapCornerDockControl) {
+      try {
+        this.map.removeControl(this._mapCornerDockControl);
+      } catch (_) {}
     }
+    this._mapCornerDockControl = null;
   }
 
   /**
-   * Remove the Mapbox vector tilt UI (Leaflet control). Safe if absent or map missing.
+   * Rebuild bottom-left dock: always +/− zoom; adds ▲▼N when Mapbox GL is ready, free camera, and tilt is enabled.
+   */
+  _refreshMapCornerDockControl() {
+    if (!this.map) return;
+    this._removeMapCornerDockControl();
+
+    const self = this;
+    const mapCfg = window.TOUCH_CONFIG?.map || {};
+    const tiltCfg = mapCfg.vectorTiltControl || {};
+
+    let gl = null;
+    try {
+      if (this._glLayer && typeof this._glLayer.getMapboxMap === 'function') {
+        gl = this._glLayer.getMapboxMap();
+      }
+    } catch (_) {}
+    const hasGl = !!(gl && typeof gl.easeTo === 'function');
+    const showTilt = hasGl && this.getMapCameraMode() !== 'graphics' && tiltCfg.enabled !== false;
+    const maxPitch = Math.min(85, Math.max(0, Number(tiltCfg.maxPitch) || 60));
+    const step = Math.max(1, Number(tiltCfg.stepDeg) || 12);
+
+    const DockCtrl = L.Control.extend({
+      options: { position: 'bottomleft' },
+      onAdd() {
+        const wrap = L.DomUtil.create('div', 'leaflet-control touch-map-corner-dock');
+        const inner = L.DomUtil.create('div', 'touch-map-corner-dock__inner', wrap);
+        L.DomEvent.disableClickPropagation(wrap);
+        L.DomEvent.disableScrollPropagation(wrap);
+
+        if (showTilt) {
+          const tiltBar = L.DomUtil.create('div', 'leaflet-bar touch-vector-tilt-control', inner);
+          const addTiltBtn = (html, title, fn) => {
+            const a = L.DomUtil.create('a', '', tiltBar);
+            a.href = '#';
+            a.title = title;
+            a.innerHTML = html;
+            a.setAttribute('role', 'button');
+            L.DomEvent.on(a, 'click', L.DomEvent.stopPropagation);
+            L.DomEvent.on(a, 'mousedown', L.DomEvent.stopPropagation);
+            L.DomEvent.on(a, 'click', (e) => {
+              L.DomEvent.preventDefault(e);
+              fn();
+            });
+          };
+          addTiltBtn('▲', 'Tilt map', () => {
+            const g = self._glLayer && self._glLayer.getMapboxMap();
+            if (!g || typeof g.getPitch !== 'function' || typeof g.easeTo !== 'function') return;
+            const p = g.getPitch();
+            const b = typeof g.getBearing === 'function' ? g.getBearing() : 0;
+            g.easeTo({
+              center: g.getCenter(),
+              zoom: g.getZoom(),
+              bearing: b,
+              pitch: Math.min(maxPitch, p + step),
+              duration: 240,
+              essential: true
+            });
+          });
+          addTiltBtn('▼', 'Flatten map', () => {
+            const g = self._glLayer && self._glLayer.getMapboxMap();
+            if (!g || typeof g.getPitch !== 'function' || typeof g.easeTo !== 'function') return;
+            const p = g.getPitch();
+            const b = typeof g.getBearing === 'function' ? g.getBearing() : 0;
+            g.easeTo({
+              center: g.getCenter(),
+              zoom: g.getZoom(),
+              bearing: b,
+              pitch: Math.max(0, p - step),
+              duration: 240,
+              essential: true
+            });
+          });
+          addTiltBtn('N', 'Reset tilt and north', () => {
+            const g = self._glLayer && self._glLayer.getMapboxMap();
+            if (!g || typeof g.easeTo !== 'function') return;
+            g.easeTo({
+              center: g.getCenter(),
+              zoom: g.getZoom(),
+              bearing: 0,
+              pitch: 0,
+              duration: 320,
+              essential: true
+            });
+          });
+        }
+
+        const zoomBar = L.DomUtil.create('div', 'leaflet-bar touch-map-corner-zoom', inner);
+        const mkZoom = (label, sign, html) => {
+          const a = L.DomUtil.create('a', '', zoomBar);
+          a.href = '#';
+          a.setAttribute('role', 'button');
+          a.setAttribute('aria-label', label);
+          a.innerHTML = html;
+          L.DomEvent.disableClickPropagation(a);
+          L.DomEvent.on(a, 'click', (ev) => {
+            L.DomEvent.stop(ev);
+            if (typeof self.applyStepZoomForButtons === 'function') self.applyStepZoomForButtons(sign);
+          });
+        };
+        mkZoom('Zoom in', 1, '+');
+        mkZoom('Zoom out', -1, '\u2212');
+        return wrap;
+      }
+    });
+
+    this._mapCornerDockControl = new DockCtrl({ position: 'bottomleft' }).addTo(this.map);
+  }
+
+  /**
+   * Rebuild the merged corner dock from current GL / camera settings (kept for callers that used to remove the tilt-only control).
    */
   removeVectorTiltControl() {
-    if (this._vectorTiltLeafletControl && this.map) {
-      try { this.map.removeControl(this._vectorTiltLeafletControl); } catch (_) {}
-    }
-    this._vectorTiltLeafletControl = null;
+    this._refreshMapCornerDockControl();
   }
 
   /**
@@ -2084,22 +2569,26 @@ class MapCore {
   setupVectorTiltAfterGLLoad() {
     const mapCfg = window.TOUCH_CONFIG?.map || {};
     const tilt = mapCfg.vectorTiltControl;
-    this.removeVectorTiltControl();
     if (typeof this._unbindStoryMarkerMapboxTiltSync === 'function') this._unbindStoryMarkerMapboxTiltSync();
     if (!this.map || !this._glLayer || typeof this._glLayer.getMapboxMap !== 'function') {
       if (typeof this._unbindTiltLabelPitchSync === 'function') this._unbindTiltLabelPitchSync();
       if (typeof this._syncTiltLabelSuppressionFromPitch === 'function') this._syncTiltLabelSuppressionFromPitch();
+      this._refreshMapCornerDockControl();
       return;
     }
     let gl;
-    try { gl = this._glLayer.getMapboxMap(); } catch (_) {
+    try {
+      gl = this._glLayer.getMapboxMap();
+    } catch (_) {
       if (typeof this._unbindTiltLabelPitchSync === 'function') this._unbindTiltLabelPitchSync();
       if (typeof this._syncTiltLabelSuppressionFromPitch === 'function') this._syncTiltLabelSuppressionFromPitch();
+      this._refreshMapCornerDockControl();
       return;
     }
     if (!gl || typeof gl.easeTo !== 'function') {
       if (typeof this._unbindTiltLabelPitchSync === 'function') this._unbindTiltLabelPitchSync();
       if (typeof this._syncTiltLabelSuppressionFromPitch === 'function') this._syncTiltLabelSuppressionFromPitch();
+      this._refreshMapCornerDockControl();
       return;
     }
 
@@ -2107,78 +2596,12 @@ class MapCore {
       this._flattenMapboxCameraForGraphics({ duration: 200 });
     } else {
       const maxPitch = Math.min(85, Math.max(0, Number(tilt && tilt.maxPitch) || 60));
-      try { gl.setMaxPitch(maxPitch); } catch (_) {}
-      if (tilt && tilt.enabled !== false) {
-      const step = Math.max(1, Number(tilt.stepDeg) || 12);
-
-      const position = typeof tilt.position === 'string' && tilt.position ? tilt.position : 'bottomleft';
-      const self = this;
-
-      const TiltCtrl = L.Control.extend({
-        onAdd() {
-          const root = L.DomUtil.create('div', 'leaflet-bar leaflet-control touch-vector-tilt-control');
-          const addBtn = (html, title, fn) => {
-            const a = L.DomUtil.create('a', '', root);
-            a.href = '#';
-            a.title = title;
-            a.innerHTML = html;
-            a.setAttribute('role', 'button');
-            L.DomEvent.on(a, 'click', L.DomEvent.stopPropagation);
-            L.DomEvent.on(a, 'mousedown', L.DomEvent.stopPropagation);
-            L.DomEvent.on(a, 'click', (e) => {
-              L.DomEvent.preventDefault(e);
-              fn();
-            });
-          };
-          addBtn('▲', 'Tilt map', () => {
-            const g = self._glLayer && self._glLayer.getMapboxMap();
-            if (!g || typeof g.getPitch !== 'function' || typeof g.easeTo !== 'function') return;
-            const p = g.getPitch();
-            const b = typeof g.getBearing === 'function' ? g.getBearing() : 0;
-            g.easeTo({
-              center: g.getCenter(),
-              zoom: g.getZoom(),
-              bearing: b,
-              pitch: Math.min(maxPitch, p + step),
-              duration: 240,
-              essential: true
-            });
-          });
-          addBtn('▼', 'Flatten map', () => {
-            const g = self._glLayer && self._glLayer.getMapboxMap();
-            if (!g || typeof g.getPitch !== 'function' || typeof g.easeTo !== 'function') return;
-            const p = g.getPitch();
-            const b = typeof g.getBearing === 'function' ? g.getBearing() : 0;
-            g.easeTo({
-              center: g.getCenter(),
-              zoom: g.getZoom(),
-              bearing: b,
-              pitch: Math.max(0, p - step),
-              duration: 240,
-              essential: true
-            });
-          });
-          addBtn('N', 'Reset tilt and north', () => {
-            const g = self._glLayer && self._glLayer.getMapboxMap();
-            if (!g || typeof g.easeTo !== 'function') return;
-            g.easeTo({
-              center: g.getCenter(),
-              zoom: g.getZoom(),
-              bearing: 0,
-              pitch: 0,
-              duration: 320,
-              essential: true
-            });
-          });
-          return root;
-        },
-        onRemove() {}
-      });
-
-      this._vectorTiltLeafletControl = new TiltCtrl({ position });
-      this.map.addControl(this._vectorTiltLeafletControl);
-      }
+      try {
+        gl.setMaxPitch(maxPitch);
+      } catch (_) {}
     }
+
+    this._refreshMapCornerDockControl();
 
     if (typeof this._bindTiltLabelPitchSync === 'function') this._bindTiltLabelPitchSync();
     if (typeof this._syncMapboxTerrainFromConfig === 'function') this._syncMapboxTerrainFromConfig(gl);
@@ -2748,8 +3171,11 @@ class MapCore {
   }
 
   removeZoomControl() {
-    if (this.map.zoomControl) {
-      this.map.removeControl(this.map.zoomControl);
+    this._removeMapCornerDockControl();
+    if (this.map && this.map.zoomControl) {
+      try {
+        this.map.removeControl(this.map.zoomControl);
+      } catch (_) {}
     }
   }
 
@@ -2897,8 +3323,7 @@ class MapCore {
 
   _refreshBasemapLabelMarkerPositionsFromOffsets() {
     if (!this.map) return;
-    // Always resync: anchor+pixel labels encode offset in layer space; skipping during flyTo (_boundsOperationActive)
-    // left stale lat/lng for the whole animation (visible drift until zoomend).
+    // Always resync: anchor+pixel labels encode offset in layer space.
     (this._countryMarkers || []).forEach(marker => this._syncBasemapMarkerLatLng(marker));
     (this._cityMarkers || []).forEach(marker => this._syncBasemapMarkerLatLng(marker));
     (this._seaLabelMarkers || []).forEach(marker => this._syncBasemapMarkerLatLng(marker));
@@ -3338,46 +3763,93 @@ class MapCore {
     }
   }
 
-  // Fly to location with smooth animation
-  /** Suspend world bounds during zoom operations to prevent label drift */
-  _suspendBounds() {
-    if (this._originalBounds && this.map) {
-      this.map.setMaxBounds(null);
-    }
-    // Prevent label position refresh during bounds suspension
-    this._boundsOperationActive = true;
-  }
-
-  /** Restore world bounds after zoom completes */
-  _restoreBounds() {
-    if (this._originalBounds && this.map) {
-      this.map.setMaxBounds(this._originalBounds);
-      this.map.options.maxBoundsViscosity = this._originalViscosity;
-    }
-    // Allow label position refresh after bounds restoration
-    this._boundsOperationActive = false;
-    // moveend listeners (basemap + FILLS) often run *before* this flyTo callback, while
-    // _boundsOperationActive was still true — they skipped. Refresh now so anchor+pixel
-    // labels match the final zoom/center after wheel flyTo and other flyTo paths.
-    try {
-      this._refreshBasemapLabelMarkerPositionsFromOffsets();
-    } catch (_) {}
-  }
-
-
-
+  // Fly to location with smooth animation (Leaflet flyTo).
+  // Never toggle maxBounds around flyTo — clearing/restoring maxBounds during flyTo breaks
+  // mapbox-gl-leaflet (tiles / GL surface go blank until reload).
   flyTo(latlng, zoom, options = {}) {
-    if (this.map) {
-      const defaultOptions = {
-        duration: 1.8,
-        easeLinearity: 0.5
-      };
-      // Suspend bounds during flyTo to prevent label drift
-      this._suspendBounds();
-      const flyToPromise = this.map.flyTo(latlng, zoom, { ...defaultOptions, ...options });
-      flyToPromise.once('moveend', () => {
-        this._restoreBounds();
-      });
+    if (!this.map) return;
+    const defaultOptions = {
+      duration: 1.8,
+      easeLinearity: 0.5
+    };
+    const merged = { ...defaultOptions, ...options };
+    let ll = latlng;
+    try {
+      if (typeof L !== 'undefined' && L.latLng) ll = L.latLng(latlng);
+    } catch (_) {}
+    const z = Number(zoom);
+    const lat = ll != null && (typeof ll.lat === 'function' ? ll.lat() : ll.lat);
+    const lng = ll != null && (typeof ll.lng === 'function' ? ll.lng() : ll.lng);
+    if (!Number.isFinite(z) || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return;
+    }
+    const map = this.map;
+    try {
+      map.flyTo(ll, z, merged);
+      this._scheduleViewportSyncAfterMapAnimation(map, Number(merged.duration) || 0.8);
+    } catch (err) {
+      try {
+        map.setView([lat, lng], z, { animate: false });
+      } catch (_) {}
+      try {
+        this.bumpMapViewportSync();
+        const gl = this._getActiveVectorMap();
+        if (gl && typeof gl.triggerRepaint === 'function') gl.triggerRepaint();
+      } catch (_) {}
+    }
+  }
+
+  /**
+   * Toolbar / corner +/- : Mapbox vector uses Leaflet flyTo (smooth zoom; mapbox-gl-leaflet `_update` patch
+   * keeps GL in sync). Esri / raster uses instant setZoom only (no viewport sync burst — avoids flicker).
+   * @param {number} sign +1 zoom in, -1 zoom out
+   */
+  applyStepZoomForButtons(sign) {
+    if (!this.map) return;
+    const s = Number(sign);
+    if (s !== 1 && s !== -1) return;
+    const mapCfgZoom = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map) || {};
+    const zoomSnap = typeof this.map.options.zoomSnap === 'number' ? this.map.options.zoomSnap : 0.25;
+    const step = Math.max(0.25, Math.min(1, parseFloat(mapCfgZoom.zoomButtonStep) || 0.5));
+    const curZ = this.map.getZoom();
+    if (!Number.isFinite(curZ)) return;
+    const raw = curZ + s * step;
+    const snapped = Math.round(raw / zoomSnap) * zoomSnap;
+    const newZ = Math.max(this.map.getMinZoom(), Math.min(this.map.getMaxZoom(), snapped));
+    if (!Number.isFinite(newZ) || Math.abs(newZ - curZ) < 1e-4) return;
+
+    if (this._isVectorBasemapActive()) {
+      let duration = parseFloat(mapCfgZoom.zoomButtonFlyDuration);
+      if (!Number.isFinite(duration)) duration = parseFloat(mapCfgZoom.zoomFlyDuration);
+      if (!Number.isFinite(duration)) duration = 0.68;
+      duration = Math.max(0.22, Math.min(4, duration));
+      const ease = Math.max(0.1, parseFloat(mapCfgZoom.zoomFlyEaseLinearity) || 0.25);
+      try {
+        this.flyTo(this.map.getCenter(), newZ, { duration, easeLinearity: ease });
+      } catch (_) {
+        try {
+          this.map.setZoom(newZ, { animate: false });
+        } catch (e2) {
+          try {
+            this.map.setView(this.map.getCenter(), newZ, { animate: false });
+          } catch (_) {}
+        }
+        this._repairMapboxGlLeafletAfterInstantZoom();
+        try {
+          this.scheduleMapViewportSyncPasses();
+        } catch (_) {}
+      }
+      return;
+    }
+
+    // Esri / default raster: instant zoom only. Do not call scheduleMapViewportSyncPasses or repeated
+    // invalidateSize here — that reflows the tile pane after every +/- and reads as a full-screen flicker.
+    try {
+      this.map.setZoom(newZ, { animate: false });
+    } catch (_) {
+      try {
+        this.map.setView(this.map.getCenter(), newZ, { animate: false });
+      } catch (_) {}
     }
   }
 

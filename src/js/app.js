@@ -23,6 +23,10 @@ class BroadcastTelestrationApp {
     this._sceneLoadSource = 'fresh';
     /** First visit to Scene Maker tab after panel open; used to run base-map reset once for new-scene workflow */
     this._sceneScenemakerVisitedThisPanel = false;
+    /** Modular: left column “Traffic & planning” strip (opened from Traffic tab, not the SCENES column). */
+    this._modularTrafficPanelOpen = false;
+    /** Modular: left column map placement icons (opened from « Vehicles & personnel », same column as Traffic). */
+    this._modularVehiclesPersonnelPanelOpen = false;
 
     // Prevent overlapping Mapbox tile prewarm runs when toggling the Scene panel quickly.
     this._mapboxStyleTilePrewarmInFlight = false;
@@ -265,6 +269,14 @@ class BroadcastTelestrationApp {
       // setupGlobalEvents() also calls setupDraggableToolbar() and initializeCacheWidget() —
       // don't call them again here to avoid duplicate event listeners and intervals.
       this.setupGlobalEvents();
+      try {
+        if (typeof window.TOUCH_initTrafficPlanningToolbarExtension === 'function') {
+          window.TOUCH_initTrafficPlanningToolbarExtension(this);
+        }
+      } catch (_) {}
+      try {
+        this.initializeToolbarMarkerColorControls();
+      } catch (_) {}
 
       this._initLanguageSystem();
       this._applyScenePanelWidthFromConfig();
@@ -949,9 +961,19 @@ class BroadcastTelestrationApp {
         window.countryHighlight._populateStories();
       }
       this._refreshSlotIndicators();
+      try {
+        if (window.storyBundleManager && typeof window.storyBundleManager.applyActiveStoryBasemapFromBundle === 'function') {
+          await window.storyBundleManager.applyActiveStoryBasemapFromBundle(this);
+        }
+      } catch (_) {}
     } else {
       try {
         await this._applyActiveStoryFromUrlQuery();
+      } catch (_) {}
+      try {
+        if (window.storyBundleManager && typeof window.storyBundleManager.applyActiveStoryBasemapFromBundle === 'function') {
+          await window.storyBundleManager.applyActiveStoryBasemapFromBundle(this);
+        }
       } catch (_) {}
     }
     
@@ -1034,6 +1056,8 @@ class BroadcastTelestrationApp {
           if (m && typeof m.invalidateSize === 'function') m.invalidateSize({ animate: false });
         } catch (_) {}
         if (typeof this.updateZoomControlsPosition === 'function') this.updateZoomControlsPosition();
+        // Scene edit: toolbar may mount after first init or sit above a wide panel — re-wire zoom delegates.
+        if (typeof this._setupMapToolbarZoomSlots === 'function') this._setupMapToolbarZoomSlots();
       });
     });
   }
@@ -1948,10 +1972,128 @@ class BroadcastTelestrationApp {
     const at = animSys && animSys.currentAnimationType;
     const atStr = at != null ? String(at) : '';
     if (atStr === 'jet' || atStr === 'missile' || atStr === 'airstrike') return false;
+    if (this._modularTrafficPanelOpen) return true;
+    if (this._modularVehiclesPersonnelPanelOpen) return true;
     const varMode = this._modularMarkerVariationsMode();
     if (varMode) return true;
     if (this._modularToolbarTab === 'drawing') return true;
     return false;
+  }
+
+  _openModularTrafficPlanningPanel() {
+    if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+    if (this._modularVehiclesPersonnelPanelOpen) {
+      this._modularVehiclesPersonnelPanelOpen = false;
+      const vehiclesTab = document.getElementById('touch-toolbar-vehicles-personnel-btn');
+      if (vehiclesTab) {
+        vehiclesTab.classList.remove('toolbar-modular-tab--active');
+        vehiclesTab.setAttribute('aria-selected', 'false');
+      }
+    }
+    this._modularTrafficPanelOpen = true;
+    this._setModularToolbarTab('livedata');
+    if (typeof this.setLiveDataModalOpen === 'function') this.setLiveDataModalOpen(false);
+    if (this.animationSystem && typeof this.animationSystem.deactivate === 'function') {
+      this.animationSystem.deactivate();
+    }
+    if (this.telestrationTools && typeof this.telestrationTools.setTool === 'function') {
+      this.telestrationTools.setTool('navigate');
+    }
+    const trafficTab = document.getElementById('touch-toolbar-traffic-btn');
+    if (trafficTab) {
+      trafficTab.classList.add('toolbar-modular-tab--active');
+      trafficTab.setAttribute('aria-selected', 'true');
+    }
+    this.syncModularLeftPanelFromState();
+    try {
+      if (typeof this.updateZoomControlsPosition === 'function') this.updateZoomControlsPosition();
+    } catch (_) {}
+  }
+
+  /**
+   * @param {boolean} [clearTpTool=true] When true, return to navigate if a tp-* placement tool is active.
+   */
+  _closeModularTrafficPlanningPanel(clearTpTool) {
+    const clear = clearTpTool !== false;
+    this._modularTrafficPanelOpen = false;
+    const trafficTab = document.getElementById('touch-toolbar-traffic-btn');
+    if (trafficTab) {
+      trafficTab.classList.remove('toolbar-modular-tab--active');
+      trafficTab.setAttribute('aria-selected', 'false');
+    }
+    if (clear && this.telestrationTools && typeof this.telestrationTools.setTool === 'function') {
+      const t = this.telestrationTools.currentTool;
+      if (t && typeof t === 'string' && t.startsWith('tp-')) {
+        this.telestrationTools.setTool('navigate');
+      }
+    }
+    this.syncModularLeftPanelFromState();
+    try {
+      if (typeof this.updateZoomControlsPosition === 'function') this.updateZoomControlsPosition();
+    } catch (_) {}
+  }
+
+  _openModularVehiclesPersonnelPanel() {
+    if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+    if (this._modularTrafficPanelOpen) {
+      this._modularTrafficPanelOpen = false;
+      const trafficTab = document.getElementById('touch-toolbar-traffic-btn');
+      if (trafficTab) {
+        trafficTab.classList.remove('toolbar-modular-tab--active');
+        trafficTab.setAttribute('aria-selected', 'false');
+      }
+    }
+    this._modularVehiclesPersonnelPanelOpen = true;
+    this._setModularToolbarTab('livedata');
+    if (typeof this.setLiveDataModalOpen === 'function') this.setLiveDataModalOpen(false);
+    if (this.animationSystem && typeof this.animationSystem.deactivate === 'function') {
+      this.animationSystem.deactivate();
+    }
+    if (this.telestrationTools && typeof this.telestrationTools.setTool === 'function') {
+      this.telestrationTools.setTool('navigate');
+    }
+    const vehiclesTab = document.getElementById('touch-toolbar-vehicles-personnel-btn');
+    if (vehiclesTab) {
+      vehiclesTab.classList.add('toolbar-modular-tab--active');
+      vehiclesTab.setAttribute('aria-selected', 'true');
+    }
+    this.syncModularLeftPanelFromState();
+    try {
+      if (typeof this.updateZoomControlsPosition === 'function') this.updateZoomControlsPosition();
+    } catch (_) {}
+  }
+
+  _closeModularVehiclesPersonnelPanel() {
+    this._modularVehiclesPersonnelPanelOpen = false;
+    const vehiclesTab = document.getElementById('touch-toolbar-vehicles-personnel-btn');
+    if (vehiclesTab) {
+      vehiclesTab.classList.remove('toolbar-modular-tab--active');
+      vehiclesTab.setAttribute('aria-selected', 'false');
+    }
+    this.syncModularLeftPanelFromState();
+    try {
+      if (typeof this.updateZoomControlsPosition === 'function') this.updateZoomControlsPosition();
+    } catch (_) {}
+  }
+
+  /**
+   * Modular: placement map icons live only under `#touch-vehicles-personnel-mount` (left extension).
+   * The center markers card keeps tabs, marker colour, and zoom / undo / clear — not the 16 placement slots.
+   * Classic layout keeps placement inside `#touch-toolbar-map-icons` with utilities.
+   */
+  _relocateMapPlacementForModularToolbar() {
+    const modular = document.documentElement.classList.contains('touch-toolbar-layout-modular');
+    const placement = document.getElementById('touch-toolbar-map-icons-placement');
+    const mapIcons = document.getElementById('touch-toolbar-map-icons');
+    const mount = document.getElementById('touch-vehicles-personnel-mount');
+    if (!placement || !mapIcons) return;
+    if (!modular || !mount) {
+      if (placement.parentElement !== mapIcons) {
+        mapIcons.insertBefore(placement, mapIcons.firstChild);
+      }
+      return;
+    }
+    mount.appendChild(placement);
   }
 
   /** Move flag/radar/vessel pickers into the modular column or back to body for classic positioning. */
@@ -2011,6 +2153,12 @@ class BroadcastTelestrationApp {
       this.animationSystem.deactivate();
     }
     if (document.documentElement.classList.contains('touch-toolbar-layout-modular') && !isNav) {
+      if (this._modularTrafficPanelOpen) {
+        this._closeModularTrafficPlanningPanel(true);
+      }
+      if (this._modularVehiclesPersonnelPanelOpen) {
+        this._closeModularVehiclesPersonnelPanel();
+      }
       this._setModularToolbarTab('drawing');
     }
     this.telestrationTools.setTool(toolOrButtonId);
@@ -2082,7 +2230,9 @@ class BroadcastTelestrationApp {
       atStr === 'jet' ||
       atStr === 'missile' ||
       atStr === 'airstrike' ||
-      !!this._modularMarkerVariationsMode();
+      !!this._modularMarkerVariationsMode() ||
+      !!this._modularTrafficPanelOpen ||
+      !!this._modularVehiclesPersonnelPanelOpen;
 
     const modular = document.documentElement.classList.contains('touch-toolbar-layout-modular');
 
@@ -2112,6 +2262,7 @@ class BroadcastTelestrationApp {
     if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) {
       this._applyModularMarkerPickersDocking(null, false);
       this._relocateTelestrationForModularToolbar();
+      this._relocateMapPlacementForModularToolbar();
       return;
     }
     if (!cell) return;
@@ -2125,21 +2276,53 @@ class BroadcastTelestrationApp {
     this._relocateTelestrationForModularToolbar();
 
     const inner = cell.querySelector('.toolbar-modular-context-inner');
-    if (inner) inner.classList.toggle('toolbar-modular-context-inner--variations-only', !!(open && varMode));
+    const mTab = this._modularToolbarTab || 'livedata';
+    if (inner) {
+      inner.classList.toggle('toolbar-modular-context-inner--variations-only', !!(open && varMode));
+      inner.classList.toggle(
+        'toolbar-modular-context-inner--traffic-only',
+        !!(open && this._modularTrafficPanelOpen && !varMode && mTab !== 'drawing')
+      );
+      inner.classList.toggle(
+        'toolbar-modular-context-inner--vehicles-personnel-only',
+        !!(open && this._modularVehiclesPersonnelPanelOpen && !varMode && mTab !== 'drawing')
+      );
+    }
     const palette = document.getElementById('toolbar-modular-palette');
     const backBtn = document.getElementById('toolbar-modular-draw-back');
-    if (palette) palette.style.display = open && !varMode ? 'flex' : 'none';
+    const trafficBack = document.getElementById('toolbar-modular-traffic-back');
+    const trafficHost = document.getElementById('touch-traffic-planning-host-modular');
+    const vehiclesBack = document.getElementById('toolbar-modular-vehicles-back');
+    const vehiclesHost = document.getElementById('touch-vehicles-personnel-host-modular');
+    if (palette) palette.style.display = open && !varMode && mTab === 'drawing' ? 'flex' : 'none';
     if (backBtn) {
-      const mTab = this._modularToolbarTab || 'livedata';
       backBtn.style.display = open && mTab === 'drawing' ? 'flex' : 'none';
     }
+    if (trafficBack) {
+      trafficBack.style.display = open && this._modularTrafficPanelOpen ? 'flex' : 'none';
+    }
+    if (trafficHost) {
+      const showTraffic = !!(open && this._modularTrafficPanelOpen);
+      trafficHost.style.display = showTraffic ? 'flex' : 'none';
+      trafficHost.setAttribute('aria-hidden', showTraffic ? 'false' : 'true');
+    }
+    if (vehiclesBack) {
+      vehiclesBack.style.display = open && this._modularVehiclesPersonnelPanelOpen ? 'flex' : 'none';
+    }
+    if (vehiclesHost) {
+      const showVehicles = !!(open && this._modularVehiclesPersonnelPanelOpen);
+      vehiclesHost.style.display = showVehicles ? 'flex' : 'none';
+      vehiclesHost.setAttribute('aria-hidden', showVehicles ? 'false' : 'true');
+    }
+
+    this._relocateMapPlacementForModularToolbar();
 
     const markerHost = document.getElementById('touch-marker-pickers-host-modular');
     if (markerHost) markerHost.setAttribute('aria-hidden', open && varMode ? 'false' : 'true');
 
     this._applyModularMarkerPickersDocking(varMode, open);
 
-    if (open && !varMode) this.syncModularPaletteSelection();
+    if (open && !varMode && mTab === 'drawing') this.syncModularPaletteSelection();
 
     if (this._liveDataModalOpen && typeof this._positionLiveDataModalBesideToolbar === 'function') {
       requestAnimationFrame(() => this._positionLiveDataModalBesideToolbar());
@@ -2158,6 +2341,12 @@ class BroadcastTelestrationApp {
     this._setModularToolbarTab(this._modularToolbarTab);
     const onPick = (tab) => {
       if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+      if (tab === 'drawing' && this._modularTrafficPanelOpen) {
+        this._closeModularTrafficPlanningPanel(true);
+      }
+      if (tab === 'drawing' && this._modularVehiclesPersonnelPanelOpen) {
+        this._closeModularVehiclesPersonnelPanel();
+      }
       this._setModularToolbarTab(tab);
       if (tab === 'drawing' && typeof this.setLiveDataModalOpen === 'function') {
         this.setLiveDataModalOpen(false);
@@ -2168,6 +2357,12 @@ class BroadcastTelestrationApp {
           this.animationSystem.deactivate();
         }
       }
+      if (tab === 'livedata' && this._modularTrafficPanelOpen) {
+        this._closeModularTrafficPlanningPanel(false);
+      }
+      if (tab === 'livedata' && this._modularVehiclesPersonnelPanelOpen) {
+        this._closeModularVehiclesPersonnelPanel();
+      }
       if (tab === 'drawing') {
         if (this.animationSystem && typeof this.animationSystem.deactivate === 'function') {
           this.animationSystem.deactivate();
@@ -2176,6 +2371,7 @@ class BroadcastTelestrationApp {
           const t = this.telestrationTools.currentTool;
           const isMapOrLegacyMarker =
             (t && typeof t === 'string' && t.startsWith('map-svg-')) ||
+            (t && typeof t === 'string' && t.startsWith('tp-')) ||
             (t && typeof t === 'string' && (t.startsWith('marker-') || t.startsWith('anim-'))) ||
             (t && ['pin', 'radar', 'explosion', 'flag', 'soldier'].includes(t));
           if (isMapOrLegacyMarker) {
@@ -2202,6 +2398,50 @@ class BroadcastTelestrationApp {
       drawBack.addEventListener('click', (e) => {
         e.preventDefault();
         onPick('livedata');
+      });
+    }
+    const trafficBack = document.getElementById('toolbar-modular-traffic-back');
+    if (trafficBack && !trafficBack._touchModularTrafficBackBound) {
+      trafficBack._touchModularTrafficBackBound = true;
+      trafficBack.addEventListener('click', (e) => {
+        e.preventDefault();
+        this._closeModularTrafficPlanningPanel(true);
+      });
+    }
+    const trafficTab = document.getElementById('touch-toolbar-traffic-btn');
+    if (trafficTab && !trafficTab._touchModularTrafficTabBound) {
+      trafficTab._touchModularTrafficTabBound = true;
+      trafficTab.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+        if (this._modularTrafficPanelOpen) {
+          this._closeModularTrafficPlanningPanel(true);
+        } else {
+          this._openModularTrafficPlanningPanel();
+        }
+      });
+    }
+    const vehiclesBack = document.getElementById('toolbar-modular-vehicles-back');
+    if (vehiclesBack && !vehiclesBack._touchModularVehiclesBackBound) {
+      vehiclesBack._touchModularVehiclesBackBound = true;
+      vehiclesBack.addEventListener('click', (e) => {
+        e.preventDefault();
+        this._closeModularVehiclesPersonnelPanel();
+      });
+    }
+    const vehiclesTab = document.getElementById('touch-toolbar-vehicles-personnel-btn');
+    if (vehiclesTab && !vehiclesTab._touchModularVehiclesTabBound) {
+      vehiclesTab._touchModularVehiclesTabBound = true;
+      vehiclesTab.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!document.documentElement.classList.contains('touch-toolbar-layout-modular')) return;
+        if (this._modularVehiclesPersonnelPanelOpen) {
+          this._closeModularVehiclesPersonnelPanel();
+        } else {
+          this._openModularVehiclesPersonnelPanel();
+        }
       });
     }
     this.setupLiveDataModal();
@@ -2628,6 +2868,10 @@ class BroadcastTelestrationApp {
         colorPickerAction: 'marker',
         handler: () => {
           window.logger && window.logger.log(`Activated map toolbar slot: ${buttonId}`, 'markers');
+          if (this._modularTrafficPanelOpen) {
+            this._closeModularTrafficPlanningPanel(true);
+          }
+          /* Keep « Vehicles & personnel » left strip open after picking a marker (same idea as Traffic + tp-* tools). */
           if (document.documentElement.classList.contains('touch-toolbar-layout-modular')) {
             this._setModularToolbarTab('livedata');
             if (typeof this.setLiveDataModalOpen === 'function') this.setLiveDataModalOpen(false);
@@ -2904,6 +3148,7 @@ class BroadcastTelestrationApp {
         scenePanel.dataset.sceneBasemap = fb;
         document.documentElement.dataset.sceneBasemap = fb;
         syncGlobeProjectionUi();
+        if (typeof this._syncSceneEngineStyleWraps === 'function') this._syncSceneEngineStyleWraps();
         return;
       }
       const internal = (typeof ch._currentBase === 'function') ? ch._currentBase() : ch._currentBase;
@@ -2914,6 +3159,7 @@ class BroadcastTelestrationApp {
       // Edit-marker box is fixed on body (not inside #scene-panel); mirror theme for CSS variables.
       document.documentElement.dataset.sceneBasemap = theme;
       syncGlobeProjectionUi();
+      if (typeof this._syncSceneEngineStyleWraps === 'function') this._syncSceneEngineStyleWraps();
     };
     this._syncScenePanelBasemapTheme = syncScenePanelBasemapTheme;
     // Pill padding: 0–20, even only (0,2,4,…,20). Used by custom label and marker/label defaults.
@@ -3258,6 +3504,8 @@ class BroadcastTelestrationApp {
           this._syncSceneGreyscaleAvailability(current);
         }
         if (typeof this._syncGlobeProjectionUi === 'function') this._syncGlobeProjectionUi();
+        if (typeof this._syncSceneEngineStyleWraps === 'function') this._syncSceneEngineStyleWraps();
+        if (typeof this._populateSceneMapboxStyleSelect === 'function') this._populateSceneMapboxStyleSelect();
       }
       if (tabName === 'scenemaker') {
         syncStorySceneSelectors().catch(() => {});
@@ -3687,14 +3935,8 @@ class BroadcastTelestrationApp {
     /** Sync basemap buttons + panel theme from intent (not ch._currentBase — switchBasemap updates base async on style load). */
     const syncSceneBasemapRowFromType = (type) => {
       if (!basemapRow) return;
-      const t = String(type || '').toLowerCase();
-      const want = (t === 'satellite' || t === 'sat' || t === 'mb_satellite')
-        ? 'satellite'
-        : (t === 'dark' || t === 'mb_dark')
-          ? 'dark'
-          : (t === 'light' || t === 'mb_light')
-            ? 'light'
-            : 'basemap';
+      void type;
+      const want = 'basemap';
       basemapRow.querySelectorAll('.scene-base-btn').forEach(b => b.classList.remove('scene-base-btn--active'));
       const one = basemapRow.querySelector('.scene-base-btn[data-base="' + want + '"]');
       if (one) one.classList.add('scene-base-btn--active');
@@ -3706,22 +3948,346 @@ class BroadcastTelestrationApp {
     };
     this._syncSceneBasemapRowFromType = syncSceneBasemapRowFromType;
     this._syncSceneBasemapRowFromCh = syncSceneBasemapRowFromCh;
+
+    const BASEMAP_LS_KEY = 'touch_basemap_settings';
+    const resolveBasemapEngine = () =>
+      window.MapCore && typeof window.MapCore.getEffectiveBasemapProvider === 'function'
+        ? window.MapCore.getEffectiveBasemapProvider()
+        : 'leaflet';
+    const mergeBasemapLocal = (partialBasemap) => {
+      try {
+        const raw = localStorage.getItem(BASEMAP_LS_KEY);
+        const o = raw ? JSON.parse(raw) : {};
+        const base = o && typeof o === 'object' ? o : {};
+        const bm0 = base.basemap && typeof base.basemap === 'object' ? base.basemap : {};
+        const nextBm = { ...bm0, ...partialBasemap };
+        if (partialBasemap && Object.prototype.hasOwnProperty.call(partialBasemap, 'mapboxStyleUrl')
+          && (partialBasemap.mapboxStyleUrl == null || String(partialBasemap.mapboxStyleUrl).trim() === '')) {
+          delete nextBm.mapboxStyleUrl;
+          delete nextBm.basemapUri;
+        }
+        if (partialBasemap && Object.prototype.hasOwnProperty.call(partialBasemap, 'basemapUri')
+          && (partialBasemap.basemapUri == null || String(partialBasemap.basemapUri).trim() === '')) {
+          delete nextBm.basemapUri;
+          delete nextBm.mapboxStyleUrl;
+        }
+        if (partialBasemap && Object.prototype.hasOwnProperty.call(partialBasemap, 'basemapName')
+          && (partialBasemap.basemapName == null || String(partialBasemap.basemapName).trim() === '')) {
+          delete nextBm.basemapName;
+          delete nextBm.basemapStyleName;
+        }
+        if (partialBasemap && Object.prototype.hasOwnProperty.call(partialBasemap, 'basemapStyleName')
+          && (partialBasemap.basemapStyleName == null || String(partialBasemap.basemapStyleName).trim() === '')) {
+          delete nextBm.basemapStyleName;
+          delete nextBm.basemapName;
+        }
+        if (partialBasemap && Object.prototype.hasOwnProperty.call(partialBasemap, 'basemapProvider')
+          && (partialBasemap.basemapProvider == null || String(partialBasemap.basemapProvider).trim() === '')) {
+          delete nextBm.basemapProvider;
+        }
+        const MCm = window.MapCore;
+        if (MCm && typeof MCm.syncBasemapCanonicalFields === 'function') {
+          MCm.syncBasemapCanonicalFields(nextBm);
+        }
+        localStorage.setItem(BASEMAP_LS_KEY, JSON.stringify({ ...base, basemap: nextBm }));
+      } catch (_) {}
+    };
+
+    const readAtlasHomeBasemapStyleItems = () => {
+      try {
+        const d = window.__ATLAS_HOME_BASEMAP_STYLES_DOC__;
+        if (d && d.version === 2 && Array.isArray(d.items)) {
+          return d.items.filter((it) => it && !it.hidden && String(it.url || '').trim());
+        }
+      } catch (_) {}
+      return [];
+    };
+
+    const syncAtlasHomePresetUrlForSceneBase = (_sceneBase, url) => {
+      const u = String(url || '').trim();
+      if (!u) return;
+      try {
+        const d = window.__ATLAS_HOME_BASEMAP_STYLES_DOC__;
+        if (!d || d.version !== 2 || !Array.isArray(d.items)) return;
+        let it = d.selectedId ? d.items.find((x) => x && x.id === d.selectedId) : null;
+        if (!it) it = d.items.find((x) => x && String(x.id || '').indexOf('bm_') === 0);
+        if (!it) it = d.items[0];
+        if (!it) return;
+        it.url = u;
+        it.modified = Date.now();
+        const doc = {
+          version: 2,
+          selectedId: d.selectedId || '',
+          items: d.items
+        };
+        if (typeof window.__ATLAS_HOME_SAVE_BASEMAP_STYLES_DOC__ === 'function') {
+          window.__ATLAS_HOME_SAVE_BASEMAP_STYLES_DOC__(doc);
+        } else {
+          const putUrl =
+            typeof window !== 'undefined' && window.__ATLAS_STORIES_USE_DATABASE__ === true
+              ? '/api/user/home-basemap-styles'
+              : '/api/project/basemap-styles';
+          fetch(putUrl, {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ document: doc })
+          }).catch(() => {});
+        }
+      } catch (_) {}
+    };
+
+    const getActiveSceneBasemapBase = () => 'basemap';
+
+    const getActiveSceneBasemapSlot = () => {
+      const base = getActiveSceneBasemapBase();
+      return window.MapCore && typeof window.MapCore.esriSlotFromSceneBase === 'function'
+        ? window.MapCore.esriSlotFromSceneBase(base)
+        : 'basemap';
+    };
+
+    const isMapboxStyleUrl = (u) => /^mapbox:\/\/styles\//i.test(String(u || '').trim());
+    const isLikelyEsriTileUrl = (u) => {
+      const s = String(u || '').trim();
+      if (!/^https:\/\//i.test(s)) return false;
+      return /\{[zyx]\}/i.test(s) || /\/tile\//i.test(s) || /MapServer/i.test(s);
+    };
+
+    const savedBasemapSelect = document.getElementById('scene-saved-basemap-select');
+    const savedBasemapApplyBtn = document.getElementById('scene-saved-basemap-apply');
+    const savedBasemapStatus = document.getElementById('scene-saved-basemap-status');
+
+    const setSavedBasemapStatus = (text, isErr) => {
+      if (!savedBasemapStatus) return;
+      savedBasemapStatus.textContent = text || '';
+      savedBasemapStatus.classList.toggle('scene-saved-basemap-status--err', !!isErr);
+      savedBasemapStatus.hidden = !String(text || '').trim();
+    };
+
+    const syncSceneSavedBasemapSelectValue = () => {
+      if (!savedBasemapSelect) return;
+      const eng = resolveBasemapEngine();
+      const base = getActiveSceneBasemapBase();
+      let cur = '';
+      try {
+        const raw = localStorage.getItem(BASEMAP_LS_KEY);
+        const p = raw ? JSON.parse(raw) : {};
+        const bm = p && p.basemap && typeof p.basemap === 'object' ? p.basemap : {};
+        const urlFromBm = String(bm.basemapUri || bm.mapboxStyleUrl || '').trim();
+        if (eng === 'mapbox') {
+          if (urlFromBm && /^mapbox:\/\//i.test(urlFromBm)) cur = urlFromBm;
+        } else if (eng === 'esri') {
+          const slot = getActiveSceneBasemapSlot();
+          const U = window.TOUCH_esriBasemapCatalog;
+          cur = U && typeof U.getResolvedEsriTileUrlForSlot === 'function'
+            ? String(U.getResolvedEsriTileUrlForSlot(slot) || '').trim()
+            : '';
+        }
+      } catch (_) {}
+      const items = readAtlasHomeBasemapStyleItems();
+      let hit = '';
+      if (cur) {
+        const found = items.find((it) => String(it.url || '').trim() === cur);
+        if (found && found.id) hit = String(found.id);
+      }
+      savedBasemapSelect.value = hit || '';
+    };
+
+    const populateSceneSavedBasemapSelect = () => {
+      if (!savedBasemapSelect) return;
+      const items = readAtlasHomeBasemapStyleItems();
+      savedBasemapSelect.innerHTML = '';
+      const z = document.createElement('option');
+      z.value = '';
+      z.textContent = items.length ? 'Select a design…' : 'No saved designs (add on Home → Basemap settings)';
+      savedBasemapSelect.appendChild(z);
+      items.forEach((it) => {
+        const o = document.createElement('option');
+        o.value = String(it.id || '');
+        o.textContent = String(it.name || 'Basemap').slice(0, 120);
+        o.title = String(it.url || '').slice(0, 280);
+        savedBasemapSelect.appendChild(o);
+      });
+      syncSceneSavedBasemapSelectValue();
+    };
+
+    window.__ATLAS_REFRESH_SCENE_SAVED_BASEMAP__ = function () {
+      populateSceneSavedBasemapSelect();
+    };
+
+    (function prefetchAtlasHomeBasemapStylesFromServer() {
+      const catalogUrl = () =>
+        typeof window !== 'undefined' && window.__ATLAS_STORIES_USE_DATABASE__ === true
+          ? '/api/user/home-basemap-styles'
+          : '/api/project/basemap-styles';
+      fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' })
+        .then((r) => r.json().catch(() => ({})))
+        .then((j) => {
+          try {
+            window.__ATLAS_STORIES_USE_DATABASE__ = !!j.storiesUseDatabase;
+          } catch (_) {}
+          return fetch(catalogUrl(), { credentials: 'same-origin', cache: 'no-store' });
+        })
+        .then((r) =>
+          r.text().then((text) => {
+            if (!r.ok) return { ok: false, doc: null };
+            try {
+              const j = text ? JSON.parse(text) : {};
+              const doc = j && j.document;
+              if (doc && doc.version === 2 && Array.isArray(doc.items) && doc.items.length) {
+                return { ok: true, doc };
+              }
+            } catch (_) {}
+            return { ok: r.ok, doc: null };
+          })
+        )
+        .then((pack) => {
+          if (pack && pack.doc) {
+            window.__ATLAS_HOME_BASEMAP_STYLES_DOC__ = pack.doc;
+            if (typeof window.__ATLAS_REFRESH_SCENE_SAVED_BASEMAP__ === 'function') {
+              try {
+                window.__ATLAS_REFRESH_SCENE_SAVED_BASEMAP__();
+              } catch (_) {}
+            }
+          }
+        })
+        .catch(() => {});
+    })();
+
+    const basemapProviderFromCatalogItem = (it, urlStr, fallbackEng) => {
+      const u = String(urlStr || '').trim();
+      if (/^mapbox:\/\//i.test(u)) return 'mapbox';
+      if (/^https:\/\//i.test(u)) return 'esri';
+      const p = String(it && it.basemapProvider != null ? it.basemapProvider : '').trim().toLowerCase();
+      if (p === 'mapbox' || p === 'esri' || p === 'leaflet') return p;
+      return fallbackEng === 'mapbox' ? 'mapbox' : 'esri';
+    };
+
+    const applySceneSavedBasemapDesign = (itemId) => {
+      const ch = window.countryHighlight;
+      if (!ch || typeof ch.switchBasemap !== 'function') return;
+      const items = readAtlasHomeBasemapStyleItems();
+      const item = items.find((it) => String(it.id) === String(itemId));
+      if (!item) {
+        setSavedBasemapStatus('Choose a saved design from the list.', true);
+        return;
+      }
+      const url = String(item.url || '').trim();
+      const eng = resolveBasemapEngine();
+      const catalogProv = basemapProviderFromCatalogItem(item, url, eng);
+      if (eng === 'leaflet') {
+        setSavedBasemapStatus('Choose Mapbox or Esri on Home → Basemap settings, reload the page, then apply again.', true);
+        return;
+      }
+      const app = this;
+      if (eng === 'mapbox') {
+        if (!isMapboxStyleUrl(url)) {
+          setSavedBasemapStatus('This design URL is not Mapbox (mapbox://styles/…). For raster tiles use Esri on Home, reload, then apply.', true);
+          return;
+        }
+        const dispName = String(item.name || '').trim();
+        mergeBasemapLocal(
+          Object.assign(
+            { type: 'basemap', mapboxStyleUrl: url, basemapUri: url, basemapProvider: catalogProv },
+            dispName ? { basemapName: dispName, basemapStyleName: dispName } : { basemapName: '', basemapStyleName: '' }
+          )
+        );
+        syncSceneBasemapRowFromType('basemap');
+        ch.switchBasemap('basemap', (err) => {
+          if (err) {
+            syncSceneBasemapRowFromCh();
+            console.warn('[Scene] Apply basemap design failed:', err && err.message ? err.message : err);
+            setSavedBasemapStatus((err && err.message) ? String(err.message) : String(err || 'Apply failed'), true);
+            return;
+          }
+          syncSceneBasemapRowFromCh();
+          if (typeof app._syncSceneGreyscaleAvailability === 'function') app._syncSceneGreyscaleAvailability('basemap');
+          try { localStorage.setItem('touch_default_basemap', 'basemap'); } catch (_) {}
+          if (typeof app._saveBasemapSettings === 'function') app._saveBasemapSettings();
+          if (isStoryBasemapLockEnabled() && window.storyBundleManager && typeof window.storyBundleManager.syncActiveStoryBasemap === 'function') {
+            window.storyBundleManager.syncActiveStoryBasemap('basemap').catch(() => {});
+          }
+          syncAtlasHomePresetUrlForSceneBase('basemap', url);
+          syncSceneSavedBasemapSelectValue();
+          setSavedBasemapStatus('Applied basemap design.', false);
+        }, { skipViewTransition: true });
+        return;
+      }
+      if (eng === 'esri') {
+        if (!isLikelyEsriTileUrl(url)) {
+          setSavedBasemapStatus('Use an Esri/ArcGIS tile URL ({z}/{x}/{y}) on this design, or switch to Mapbox on Home for vector styles.', true);
+          return;
+        }
+        const slot = getActiveSceneBasemapSlot();
+        if (window.MapCore && typeof window.MapCore.persistEsriTileOverride === 'function') {
+          window.MapCore.persistEsriTileOverride(slot, url);
+        }
+        const dispNameEs = String(item.name || '').trim();
+        mergeBasemapLocal(
+          Object.assign(
+            { type: 'basemap', basemapUri: url, mapboxStyleUrl: url, basemapProvider: catalogProv },
+            dispNameEs ? { basemapName: dispNameEs, basemapStyleName: dispNameEs } : { basemapName: '', basemapStyleName: '' }
+          )
+        );
+        syncSceneBasemapRowFromType('basemap');
+        ch.switchBasemap('basemap', (err) => {
+          if (err) {
+            syncSceneBasemapRowFromCh();
+            console.warn('[Scene] Apply Esri design failed:', err && err.message ? err.message : err);
+            setSavedBasemapStatus((err && err.message) ? String(err.message) : String(err || 'Apply failed'), true);
+            return;
+          }
+          syncSceneBasemapRowFromCh();
+          if (typeof app._syncSceneGreyscaleAvailability === 'function') app._syncSceneGreyscaleAvailability('basemap');
+          try { localStorage.setItem('touch_default_basemap', 'basemap'); } catch (_) {}
+          if (typeof app._saveBasemapSettings === 'function') app._saveBasemapSettings();
+          if (isStoryBasemapLockEnabled() && window.storyBundleManager && typeof window.storyBundleManager.syncActiveStoryBasemap === 'function') {
+            window.storyBundleManager.syncActiveStoryBasemap('basemap').catch(() => {});
+          }
+          syncAtlasHomePresetUrlForSceneBase('basemap', url);
+          syncSceneSavedBasemapSelectValue();
+          setSavedBasemapStatus('Applied basemap design.', false);
+        }, { skipViewTransition: true });
+      }
+    };
+
+    const syncSceneEngineStyleWraps = () => {
+      syncSceneSavedBasemapSelectValue();
+    };
+
+    const syncSceneBasemapEngineRadios = () => {};
+
+    if (savedBasemapApplyBtn && !savedBasemapApplyBtn.dataset.touchSavedBmBound) {
+      savedBasemapApplyBtn.dataset.touchSavedBmBound = '1';
+      savedBasemapApplyBtn.addEventListener('click', () => {
+        if (!savedBasemapSelect) return;
+        applySceneSavedBasemapDesign(savedBasemapSelect.value);
+      });
+    }
+
+    this._syncSceneBasemapEngineRadios = syncSceneBasemapEngineRadios;
+    this._syncSceneEngineStyleWraps = syncSceneEngineStyleWraps;
+    this._populateSceneEsriStyleSelect = async () => { populateSceneSavedBasemapSelect(); };
+    this._syncSceneEsriStyleSelect = () => { syncSceneSavedBasemapSelectValue(); };
+    this._populateSceneMapboxStyleSelect = () => { populateSceneSavedBasemapSelect(); };
+    this._syncSceneSavedBasemapSelect = syncSceneSavedBasemapSelectValue;
+    this._populateSceneSavedBasemapSelect = populateSceneSavedBasemapSelect;
+
     if (basemapRow && window.countryHighlight) {
       basemapRow.addEventListener('click', async (e) => {
         const btn = e.target && e.target.closest('.scene-base-btn');
         if (!btn) return;
         const base = btn.getAttribute('data-base');
-        if (base !== 'basemap' && base !== 'satellite' && base !== 'dark' && base !== 'light') return;
+        if (base !== 'basemap') return;
         const app = this;
-        if (typeof app._confirmCrossFamilyBasemapSwitch === 'function' && !(await app._confirmCrossFamilyBasemapSwitch(base))) {
+        if (typeof app._confirmCrossFamilyBasemapSwitch === 'function' && !(await app._confirmCrossFamilyBasemapSwitch('basemap'))) {
           syncSceneBasemapRowFromCh();
           return;
         }
         basemapRow.querySelectorAll('.scene-base-btn').forEach(b => b.classList.remove('scene-base-btn--active'));
         btn.classList.add('scene-base-btn--active');
-        // Apply theme immediately from user intent; switchBasemap completion is async.
-        syncSceneBasemapRowFromType(base);
-        window.countryHighlight.switchBasemap(base, (err) => {
+        syncSceneBasemapRowFromType('basemap');
+        window.countryHighlight.switchBasemap('basemap', (err) => {
           if (err) {
             syncSceneBasemapRowFromCh();
             console.warn('[Scene] Basemap switch failed:', err && err.message ? err.message : err);
@@ -3736,17 +4302,22 @@ class BroadcastTelestrationApp {
           }
           syncSceneBasemapRowFromCh();
           if (typeof app._syncSceneGreyscaleAvailability === 'function') {
-            app._syncSceneGreyscaleAvailability(base);
+            app._syncSceneGreyscaleAvailability('basemap');
           }
-          try { localStorage.setItem('touch_default_basemap', base); } catch (_) {}
+          try { localStorage.setItem('touch_default_basemap', 'basemap'); } catch (_) {}
           if (typeof app._saveBasemapSettings === 'function') app._saveBasemapSettings();
           if (isStoryBasemapLockEnabled() && window.storyBundleManager && typeof window.storyBundleManager.syncActiveStoryBasemap === 'function') {
-            window.storyBundleManager.syncActiveStoryBasemap(base).catch(() => {});
+            window.storyBundleManager.syncActiveStoryBasemap('basemap').catch(() => {});
           }
+          if (typeof app._syncSceneEsriStyleSelect === 'function') app._syncSceneEsriStyleSelect();
         });
       });
     }
+
     syncScenePanelBasemapTheme();
+    syncSceneBasemapEngineRadios();
+    syncSceneEngineStyleWraps();
+    populateSceneSavedBasemapSelect();
     // Scene Maker START FROM: new vs edit is derived from _sceneLoadSource (toolbar P1–P4 / library vs home & fresh page).
     const startNew = document.getElementById('scene-start-new');
     const startEdit = document.getElementById('scene-start-edit');
@@ -5529,6 +6100,53 @@ class BroadcastTelestrationApp {
     wire();
   }
 
+  /** Modular Live Data column: tint for SVG markers on the map (localStorage + scene JSON `iconColor`). */
+  initializeToolbarMarkerColorControls() {
+    const inp = document.getElementById('toolbar-marker-icon-color');
+    const reset = document.getElementById('toolbar-marker-icon-color-reset');
+    if (!inp) return;
+    const KEY = 'touch_toolbar_marker_icon_color';
+    const norm =
+      window.MarkerSystem && typeof window.MarkerSystem._normalizeIconColor === 'function'
+        ? (v) => window.MarkerSystem._normalizeIconColor(v)
+        : () => null;
+    const syncFromStorage = () => {
+      let c = null;
+      try {
+        c = norm(localStorage.getItem(KEY));
+      } catch (_) {}
+      inp.value = c || '#6b6560';
+    };
+    syncFromStorage();
+    let tmr;
+    const scheduleRefresh = () => {
+      clearTimeout(tmr);
+      tmr = setTimeout(() => {
+        const ms = this.getMarkerSystem && this.getMarkerSystem();
+        if (ms && typeof ms.refreshLiveToolbarMarkerAppearance === 'function') {
+          ms.refreshLiveToolbarMarkerAppearance();
+        }
+      }, 140);
+    };
+    const onPick = () => {
+      try {
+        localStorage.setItem(KEY, inp.value);
+      } catch (_) {}
+      scheduleRefresh();
+    };
+    inp.addEventListener('input', onPick);
+    inp.addEventListener('change', onPick);
+    if (reset) {
+      reset.addEventListener('click', () => {
+        try {
+          localStorage.removeItem(KEY);
+        } catch (_) {}
+        syncFromStorage();
+        scheduleRefresh();
+      });
+    }
+  }
+
   /** Render one toolbar preset button per slot (from storyManager slots). Two columns: 1–6 left, 7–12 right. */
   _renderLocationSlotButtons() {
     const container = document.getElementById('location-slot-buttons');
@@ -5898,8 +6516,8 @@ class BroadcastTelestrationApp {
       moiLogo.src = '/logos/moi-primary.svg';
       moiLogo.alt = 'Ministry of Interior';
       moiLogo.className = 'touch-brand-moi-img';
-      moiLogo.width = 141;
-      moiLogo.height = 41;
+      moiLogo.width = 248;
+      moiLogo.height = 72;
       const title = document.createElement('h1');
       title.textContent = 'Account';
       titleRow.appendChild(moiLogo);
@@ -7827,7 +8445,7 @@ class BroadcastTelestrationApp {
               const cr = await window.touchBroadcastApi.createBroadcast({
                 name: displayName,
                 payload: {
-                  showLiveToolbarMarkers: false,
+                  showLiveToolbarMarkers: true,
                   basemapEnvelope: cap
                 }
               });
@@ -7866,7 +8484,7 @@ class BroadcastTelestrationApp {
                 sceneIds: [],
                 homeSceneId: null,
                 basemapEnvelope: env,
-                showLiveToolbarMarkers: false,
+                showLiveToolbarMarkers: true,
                 home: null,
                 slots: Array.from({ length: 12 }, () => null)
               };
@@ -9626,13 +10244,8 @@ class BroadcastTelestrationApp {
     const getBasemapSettingsFromUI = () => {
       const activeBase = document.querySelector('#scene-basemap-row .scene-base-btn--active');
       const rawBase = (activeBase && activeBase.dataset.base) || (window.countryHighlight && (typeof window.countryHighlight._currentBase === 'function' ? window.countryHighlight._currentBase() : window.countryHighlight._currentBase)) || 'basemap';
-      const baseType = (rawBase === 'satellite' || rawBase === 'sat' || rawBase === 'mb_satellite')
-        ? 'satellite'
-        : (rawBase === 'dark' || rawBase === 'mb_dark')
-          ? 'dark'
-          : (rawBase === 'light' || rawBase === 'mb_light')
-            ? 'light'
-            : 'basemap';
+      const baseType = 'basemap';
+      void rawBase;
       const greyCb = document.getElementById('news-grayscale-cb');
       const greyAmt = document.getElementById('news-grayscale-amount');
       const snapP = (x) => Math.max(0, Math.min(20, Math.round((Number(x) || 0) / 2) * 2));
@@ -9710,19 +10323,49 @@ class BroadcastTelestrationApp {
         const rawPrev = localStorage.getItem(BASEMAP_SETTINGS_KEY);
         if (rawPrev) {
           const prev = JSON.parse(rawPrev);
-          const purl =
-            prev &&
-            prev.basemap &&
-            typeof prev.basemap.mapboxStyleUrl === 'string'
-              ? prev.basemap.mapboxStyleUrl.trim()
-              : '';
-          if (baseType === 'basemap' && purl) {
+          const prevBm = prev && prev.basemap && typeof prev.basemap === 'object' ? prev.basemap : {};
+          const MCn = window.MapCore;
+          const prevNorm = MCn && typeof MCn.normalizePersistedSceneBasemapType === 'function'
+            ? MCn.normalizePersistedSceneBasemapType(prevBm.type)
+            : 'basemap';
+          const purl = String(prevBm.basemapUri || prevBm.mapboxStyleUrl || '').trim();
+          if (purl && prevNorm === baseType) {
             s.basemap.mapboxStyleUrl = purl;
-          } else if (baseType !== 'basemap' && s.basemap) {
+            s.basemap.basemapUri = purl;
+          } else {
             delete s.basemap.mapboxStyleUrl;
+            delete s.basemap.basemapUri;
+          }
+          const nm = String(prevBm.basemapName || prevBm.basemapStyleName || '').trim();
+          if (nm) {
+            s.basemap.basemapName = nm;
+            s.basemap.basemapStyleName = nm;
+          }
+          if (prevBm.esriTileByType && typeof prevBm.esriTileByType === 'object') {
+            s.basemap.esriTileByType = { ...prevBm.esriTileByType };
+          }
+          if (prevBm.basemapProvider && MCn && typeof MCn.normalizeBasemapProvider === 'function') {
+            s.basemap.basemapProvider = MCn.normalizeBasemapProvider(prevBm.basemapProvider);
           }
         }
       } catch (_) {}
+      const MCs = window.MapCore;
+      if (s.basemap && MCs && typeof MCs.syncBasemapCanonicalFields === 'function') {
+        MCs.syncBasemapCanonicalFields(s.basemap);
+      }
+      try {
+        const mgr = window.MapCore;
+        const engNow = mgr && typeof mgr.normalizeBasemapProvider === 'function'
+          ? mgr.normalizeBasemapProvider((window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.basemapProvider) || 'leaflet')
+          : 'leaflet';
+        if (s.basemap) {
+          s.basemap.basemapProvider = mgr && typeof mgr.normalizeBasemapProvider === 'function'
+            ? mgr.normalizeBasemapProvider(s.basemap.basemapProvider || engNow)
+            : 'leaflet';
+        }
+      } catch (_) {
+        if (s.basemap) s.basemap.basemapProvider = 'leaflet';
+      }
       return s;
     };
     const applyBasemapSettings = (settings, opts) => {
@@ -9736,10 +10379,16 @@ class BroadcastTelestrationApp {
           const curBm = rawBm ? JSON.parse(rawBm) : {};
           const baseBm = curBm && typeof curBm === 'object' ? curBm : {};
           const prevBasemap = baseBm.basemap && typeof baseBm.basemap === 'object' ? baseBm.basemap : {};
+          const mergedBm = { ...prevBasemap, ...s.basemap };
+          const MCa = window.MapCore;
+          if (MCa && typeof MCa.syncBasemapCanonicalFields === 'function') {
+            MCa.syncBasemapCanonicalFields(mergedBm);
+          }
           localStorage.setItem(BASEMAP_SETTINGS_KEY, JSON.stringify({
             ...baseBm,
-            basemap: { ...prevBasemap, globeProjection: !!s.basemap.globeProjection }
+            basemap: mergedBm
           }));
+          s.basemap = mergedBm;
         } catch (_) {}
         const ch = window.countryHighlight;
         const bType = String(s.basemap.type || '').toLowerCase();
@@ -11782,35 +12431,80 @@ class BroadcastTelestrationApp {
   }
 
   /**
-   * Modular map strip: map-svg-01 (+) and map-svg-22 (−) use the same assets as placement slots
-   * but call fly zoom — not `setTool` / marker placement (see telestration.isToolbarSvgPlacementTool).
+   * Modular map strip: map-svg-01 (+) and map-svg-22 (−) — zoom only (not marker placement).
+   * Uses event delegation on `#broadcast-toolbar` so Scene panel edit / layout shifts (same as after
+   * presentation-style `_syncMapLayoutForScenePanel`) still receive taps; re-runs replace listeners safely.
    */
   _setupMapToolbarZoomSlots() {
-    const zoomIn = document.getElementById('map-svg-01');
-    const zoomOut = document.getElementById('map-svg-22');
-    if (!zoomIn || !zoomOut) return;
-    const bind = (el, zoomFn) => {
-      this.addTouchEvent(
-        el,
-        'touchstart',
-        (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          el.classList.add('touch-pressed');
-          zoomFn.call(this);
-        },
-        true
-      );
-      this.addTouchEvent(el, 'touchend', () => el.classList.remove('touch-pressed'), true);
-      this.addTouchEvent(el, 'touchcancel', () => el.classList.remove('touch-pressed'), true);
-      el.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        zoomFn.call(this);
-      });
+    const root = document.getElementById('broadcast-toolbar');
+    if (!root) return;
+    if (!root.querySelector('#map-svg-01') || !root.querySelector('#map-svg-22')) return;
+
+    const prev = root._touchToolbarZoomHandlers;
+    if (prev) {
+      try {
+        root.removeEventListener('touchstart', prev.onTouchStart, true);
+        root.removeEventListener('touchend', prev.onTouchEnd, true);
+        root.removeEventListener('touchcancel', prev.onTouchCancel, true);
+        root.removeEventListener('click', prev.onClick, true);
+      } catch (_) {}
+      root._touchToolbarZoomHandlers = null;
+    }
+
+    const app = this;
+    const zoomSel = '#map-svg-01, #map-svg-22';
+    const resolveSign = (target) => {
+      const btn = target && target.closest && target.closest(zoomSel);
+      if (!btn || !root.contains(btn)) return 0;
+      return btn.id === 'map-svg-22' ? -1 : 1;
     };
-    bind(zoomIn, this.handleZoomIn);
-    bind(zoomOut, this.handleZoomOut);
+    const clearPressed = () => {
+      try {
+        root.querySelectorAll(`${zoomSel}.touch-pressed`).forEach((b) => b.classList.remove('touch-pressed'));
+      } catch (_) {}
+    };
+
+    const onTouchStart = (e) => {
+      const s = resolveSign(e.target);
+      if (!s) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const btn = e.target.closest(zoomSel);
+      if (btn) btn.classList.add('touch-pressed');
+      app._lastToolbarZoomPointerMs = Date.now();
+      try {
+        if (s === 1) app.handleZoomIn();
+        else app.handleZoomOut();
+      } catch (_) {}
+    };
+    const onTouchEnd = () => {
+      clearPressed();
+    };
+    const onTouchCancel = () => {
+      clearPressed();
+    };
+    const onClick = (e) => {
+      if (Date.now() - (app._lastToolbarZoomPointerMs || 0) < 450) return;
+      const s = resolveSign(e.target);
+      if (!s) return;
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        if (s === 1) app.handleZoomIn();
+        else app.handleZoomOut();
+      } catch (_) {}
+    };
+
+    root.addEventListener('touchstart', onTouchStart, { capture: true, passive: false });
+    root.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
+    root.addEventListener('touchcancel', onTouchCancel, { capture: true, passive: true });
+    root.addEventListener('click', onClick, true);
+    root._touchToolbarZoomHandlers = {
+      onTouchStart,
+      onTouchEnd,
+      onTouchCancel,
+      onClick
+    };
   }
 
   /** Last row: map-svg-12 = files[11] Button_margin-1 (undo); map-svg-11 = files[10] Button_margin (trash). */
@@ -11904,41 +12598,27 @@ class BroadcastTelestrationApp {
     window.logger && window.logger.log('🔍 Zoom controls initialized successfully', 'system');
   }
 
-  // Handle zoom in action — use flyTo for smooth fly-like zoom (no pop)
+  // Handle zoom in — discrete setZoom (not flyTo); flyTo blanks mapbox-gl-leaflet until pan.
   handleZoomIn() {
-    if (!this.mapCore || !this.mapCore.getMap()) {
+    if (!this.mapCore || typeof this.mapCore.applyStepZoomForButtons !== 'function') {
       console.error('❌ MapCore or map instance not available');
       return;
     }
-    const map = this.mapCore.getMap();
-    const step = Math.max(0.25, Math.min(1, parseFloat(window.TOUCH_CONFIG?.map?.zoomButtonStep) || 0.5));
-    const center = map.getCenter();
-    const newZoom = Math.min(map.getMaxZoom(), map.getZoom() + step);
-    const duration = Math.max(0.2, parseFloat(window.TOUCH_CONFIG?.map?.zoomFlyDuration) || 0.4);
-    const ease = Math.max(0.1, parseFloat(window.TOUCH_CONFIG?.map?.zoomFlyEaseLinearity) || 0.25);
     try {
-      // Use MapCore's flyTo method which includes bounds suspension
-      this.mapCore.flyTo(center, newZoom, { duration, easeLinearity: ease });
+      this.mapCore.applyStepZoomForButtons(1);
     } catch (error) {
       console.error('❌ Error with zoomIn:', error);
     }
   }
 
-  // Handle zoom out action — use flyTo for smooth fly-like zoom (no pop)
+  // Handle zoom out — discrete setZoom (not flyTo); flyTo blanks mapbox-gl-leaflet until pan.
   handleZoomOut() {
-    if (!this.mapCore || !this.mapCore.getMap()) {
+    if (!this.mapCore || typeof this.mapCore.applyStepZoomForButtons !== 'function') {
       console.error('❌ MapCore or map instance not available');
       return;
     }
-    const map = this.mapCore.getMap();
-    const step = Math.max(0.25, Math.min(1, parseFloat(window.TOUCH_CONFIG?.map?.zoomButtonStep) || 0.5));
-    const center = map.getCenter();
-    const newZoom = Math.max(map.getMinZoom(), map.getZoom() - step);
-    const duration = Math.max(0.2, parseFloat(window.TOUCH_CONFIG?.map?.zoomFlyDuration) || 0.4);
-    const ease = Math.max(0.1, parseFloat(window.TOUCH_CONFIG?.map?.zoomFlyEaseLinearity) || 0.25);
     try {
-      // Use MapCore's flyTo method which includes bounds suspension
-      this.mapCore.flyTo(center, newZoom, { duration, easeLinearity: ease });
+      this.mapCore.applyStepZoomForButtons(-1);
     } catch (error) {
       console.error('❌ Error with zoomOut:', error);
     }

@@ -11,13 +11,16 @@
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/src/libs/mapbox-gl/mapbox-gl.css" />
   <link rel="stylesheet" href="/src/css/home.css" />
+  <script src="/src/js/touch-localstorage-file-bridge.js"></script>
   <script src="/src/js/config.js"></script>
+  <script src="/src/js/modules/ui-popups.js"></script>
+  <script src="/src/js/esri-basemap-catalog.js"></script>
 </head>
 <body>
   <div class="atlas-home">
     <header class="atlas-home__top">
       <a class="atlas-home__brand" href="/pages/home.html" aria-label="ATLAS home">
-        <img class="atlas-home__brand-moi" src="/logos/moi-primary.svg" width="141" height="41" alt="Ministry of Interior" />
+        <img class="atlas-home__brand-moi" src="/logos/moi-primary.svg" width="248" height="72" alt="Ministry of Interior" />
         <span class="atlas-home__brand-divider" aria-hidden="true"></span>
         <span class="atlas-home__brand-r8-wrap">
           <span class="atlas-home__brand-powered">Powered by</span>
@@ -102,18 +105,77 @@
           <h1 class="atlas-home__basemap-settings-title" id="atlas-home-basemap-settings-heading">Build basemap style</h1>
           <button type="button" class="atlas-home__btn-new" id="atlas-home-basemap-new">+ New basemap</button>
         </div>
+        <div class="atlas-home__basemap-body">
         <div class="atlas-home__basemap-stack">
+          <div class="atlas-home-basemap-engine-panel" id="atlas-home-basemap-engine-panel">
+            <h2 class="atlas-home-basemap-engine-panel__title">Basemap engine &amp; presets</h2>
+            <p class="atlas-home-basemap-engine-panel__hint">
+              Choose <strong>Mapbox</strong> or <strong>Esri</strong> here and pick presets; changing the engine reloads the page. With <strong>Mapbox</strong>, the dropdown includes <strong>From config.js</strong> entries (optional URLs and <code>mapboxCustomStylePresets</code> in config) alongside Mapbox library styles. The workspace <strong>Scene → BASEMAP</strong> tab lists designs you save here for stories.
+            </p>
+            <div class="atlas-home-basemap-engine-radios" role="radiogroup" aria-label="Basemap engine">
+              <label class="atlas-home-basemap-engine-radio">
+                <input type="radio" name="atlas-home-basemap-engine" id="atlas-home-basemap-engine-mapbox" value="mapbox" />
+                Mapbox
+              </label>
+              <label class="atlas-home-basemap-engine-radio">
+                <input type="radio" name="atlas-home-basemap-engine" id="atlas-home-basemap-engine-esri" value="esri" />
+                Esri (ArcGIS tiles)
+              </label>
+            </div>
+            <p class="atlas-home-basemap-engine-leaflet-note" id="atlas-home-basemap-engine-leaflet-note" hidden>
+              Current engine is <strong>Leaflet</strong> in config. Pick Mapbox or Esri to enable the preset lists (page reloads).
+            </p>
+            <div class="atlas-home-mapbox-styles-wrap" id="atlas-home-mapbox-styles-wrap" hidden>
+              <label class="atlas-home-basemap-engine-label" for="atlas-home-mapbox-style-select">Mapbox styles</label>
+              <div class="atlas-home-mapbox-preset-row">
+                <select id="atlas-home-mapbox-style-select" class="atlas-home-basemap-engine-select atlas-home-mapbox-preset-select"></select>
+                <button type="button" class="atlas-home-mapbox-preset-save" id="atlas-home-mapbox-create-named">
+                  Save as new basemap…
+                </button>
+              </div>
+              <p class="atlas-home-basemap-engine-status" id="atlas-home-mapbox-style-status">
+                Preview on the right. <strong>Save as new basemap…</strong> opens a short dialog so you can type any name, then adds this style to your list (same as <strong>+ New basemap</strong>, but with the URL from the preset you picked).
+              </p>
+            </div>
+            <div class="atlas-home-esri-styles-wrap" id="atlas-home-esri-styles-wrap" hidden>
+              <span class="atlas-home-basemap-engine-label">Esri layer slot</span>
+              <div class="atlas-home-esri-slots" role="tablist" aria-label="Esri basemap slot">
+                <button type="button" class="atlas-home-esri-slot-btn atlas-home-esri-slot-btn--active" data-esri-slot="basemap">Basemap</button>
+              </div>
+              <label class="atlas-home-basemap-engine-label" for="atlas-home-esri-style-select">ArcGIS tiled layer</label>
+              <div class="atlas-home-mapbox-preset-row">
+                <select id="atlas-home-esri-style-select" class="atlas-home-basemap-engine-select atlas-home-mapbox-preset-select"></select>
+                <button type="button" class="atlas-home-mapbox-preset-save" id="atlas-home-esri-create-named">
+                  Save as new basemap…
+                </button>
+              </div>
+              <p class="atlas-home-basemap-engine-status" id="atlas-home-esri-style-status" aria-live="polite"></p>
+            </div>
+          </div>
           <p class="atlas-home__basemap-lede atlas-home__basemap-lede--cards">
-            Small thumbnails use Mapbox static images for <code>mapbox://styles/…</code> only. Use <strong>Preview</strong> for a live map (needs
-            <code>/api/mapbox-token</code>). Copy URLs into <code>src/js/config.js</code> for production.
+            <strong>Live preview</strong> follows the Mapbox or Esri preset controls above (not the selected card). Mapbox needs <code>/api/mapbox-token</code>. <strong>Mapbox Standard</strong> needs Mapbox GL JS v3; this page uses 2.15, so the preview explains instead of a blank map. Esri previews use Leaflet raster tiles (same <code>maxZoom</code> / <code>subdomains</code> as the main map from config); tile failures show a short warning. When you like a look, use <strong>Save as new basemap…</strong> to open the name dialog and add it to your list (or use <strong>+ New basemap</strong> and paste a URL by hand). Small card thumbnails use Mapbox static images for <code>mapbox://styles/…</code> only. Use <strong>Preview</strong> on a card for a larger pop-up. With <code>server.js</code>, each style is stored as <code>assets/basemap-styles/&lt;id&gt;.json</code> with a <code>uri</code> field (edit by hand or mirror in <code>src/js/config.js</code> for production defaults).
           </p>
           <p class="atlas-home__basemap-status" id="atlas-basemap-status" role="status" aria-live="polite"></p>
           <div class="atlas-home__basemap-card-grid" id="atlas-home-basemap-card-grid" aria-live="polite"></div>
           <p class="atlas-home__basemap-card-foot">
             <button type="button" class="atlas-home__link-btn" id="atlas-basemap-load-config">Load URLs from config.js</button>
             <span class="atlas-home__basemap-card-foot-sep">·</span>
-            <span class="atlas-home__basemap-card-foot-note">Saved in this browser.</span>
+            <span class="atlas-home__basemap-card-foot-note">Saved as JSON under assets/basemap-styles/ (Node server).</span>
           </p>
+        </div>
+        <aside class="atlas-home__basemap-preview-aside" aria-label="Live map preview for Mapbox or Esri presets above">
+          <div class="atlas-home__basemap-preview-aside-head">
+            <h2 class="atlas-home__basemap-preview-aside-title">Live preview</h2>
+            <p class="atlas-home__basemap-preview-aside-caption" id="atlas-home-basemap-inline-preview-caption"></p>
+          </div>
+          <div
+            id="atlas-home-basemap-inline-preview-map"
+            class="atlas-home__basemap-inline-preview-map"
+            role="region"
+            aria-label="Interactive map preview"
+          ></div>
+          <p class="atlas-home__basemap-inline-preview-msg" id="atlas-home-basemap-inline-preview-msg" role="status" aria-live="polite"></p>
+        </aside>
         </div>
         <div class="atlas-home__footer">
           <span class="atlas-home__version">v.1.0.1</span>
@@ -352,6 +414,36 @@
     </div>
   </div>
 
+  <!-- Name + save current Mapbox/Esri preset as a new basemap card (replaces window.prompt) -->
+  <div id="atlas-home-basemap-save-preset-modal" class="atlas-home-modal atlas-home-modal--basemap-edit" hidden aria-hidden="true">
+    <div class="atlas-home-modal__backdrop" data-atlas-basemap-save-preset-close="1"></div>
+    <div
+      class="atlas-home-basemap-edit-modal__panel"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="atlas-home-basemap-save-preset-title"
+      aria-describedby="atlas-home-basemap-save-preset-desc"
+    >
+      <h2 id="atlas-home-basemap-save-preset-title" class="atlas-home-basemap-edit-modal__title">Name this basemap</h2>
+      <p id="atlas-home-basemap-save-preset-desc" class="atlas-home-basemap-edit-modal__desc">
+        Choose any display name. The style URL comes from the <strong>Mapbox</strong> or <strong>Esri</strong> preset you picked above (same as live preview).
+      </p>
+      <div class="atlas-home-basemap-edit-modal__field">
+        <label class="atlas-home-basemap-edit-modal__label" for="atlas-home-basemap-save-preset-name">Display name</label>
+        <input type="text" id="atlas-home-basemap-save-preset-name" class="atlas-home-basemap-edit-modal__input" autocomplete="off" maxlength="120" />
+      </div>
+      <p class="atlas-home-basemap-edit-modal__err" id="atlas-home-basemap-save-preset-err" hidden role="alert"></p>
+      <div class="atlas-home-basemap-edit-modal__actions">
+        <button type="button" class="atlas-home-basemap-edit-modal__btn atlas-home-basemap-edit-modal__btn--primary" id="atlas-home-basemap-save-preset-submit">
+          Save to list
+        </button>
+        <button type="button" class="atlas-home-basemap-edit-modal__btn atlas-home-basemap-edit-modal__btn--cancel" id="atlas-home-basemap-save-preset-cancel">
+          Cancel
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Optional live map preview (opens on demand) -->
   <div id="atlas-home-basemap-preview-modal" class="atlas-home-modal atlas-home-modal--basemap-preview" hidden aria-hidden="true">
     <div class="atlas-home-modal__backdrop" data-atlas-basemap-preview-close="1"></div>
@@ -364,7 +456,7 @@
     >
       <h2 id="atlas-home-basemap-preview-title" class="atlas-home-basemap-preview-modal__title">Style preview</h2>
       <p id="atlas-home-basemap-preview-desc" class="atlas-home-basemap-preview-modal__desc">
-        Interactive preview uses your server’s <code>/api/mapbox-token</code>.
+        Preview matches the style URL: Mapbox vector styles use <code>/api/mapbox-token</code>; https tile URLs (e.g. Esri) use Leaflet here.
       </p>
       <div id="atlas-home-basemap-preview-map" class="atlas-home__basemap-map atlas-home__basemap-map--preview-pop" aria-label="Live style preview"></div>
       <p class="atlas-home-basemap-preview-modal__msg" id="atlas-basemap-preview-msg" role="status" aria-live="polite"></p>
@@ -427,6 +519,11 @@
     try {
       var r = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
       var j = await r.json().catch(function () { return {}; });
+      if (r.ok) {
+        try {
+          window.__ATLAS_STORIES_USE_DATABASE__ = !!j.storiesUseDatabase;
+        } catch (eDb) {}
+      }
       if (r.ok && j.storiesUseDatabase === false && j.authAvailable === false) {
         clearLocalSession();
         var guest = $('atlas-home-auth-guest');
@@ -468,17 +565,15 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     (function registerAtlasBasemapPickerApi() {
-      var LS_V2 = 'atlas_home_basemap_styles_v2';
       var tokenCache = null;
       var tokenPromise = null;
 
       function defaultsFromConfig() {
         var m = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map) || {};
         return {
-          custom: String(m.mapboxStyleUrl || m.mapboxQatarStyleUrl || '').trim(),
-          satellite: String(m.mapboxSatelliteStyleUrl || 'mapbox://styles/mapbox/satellite-v9').trim(),
-          dark: 'mapbox://styles/mapbox/dark-v11',
-          light: 'mapbox://styles/mapbox/light-v11'
+          custom:
+            String(m.mapboxStyleUrl || m.mapboxQatarStyleUrl || '').trim() ||
+            'mapbox://styles/mapbox/streets-v12'
         };
       }
 
@@ -486,10 +581,14 @@
         var d = defaultsFromConfig();
         var now = Date.now();
         return [
-          { id: 'preset_custom', name: 'Custom', url: d.custom || 'mapbox://styles/mapbox/dark-v11', hidden: false, modified: now },
-          { id: 'preset_satellite', name: 'Satellite', url: d.satellite, hidden: false, modified: now },
-          { id: 'preset_dark', name: 'Dark Atlas', url: d.dark, hidden: false, modified: now },
-          { id: 'preset_light', name: 'Light Paper', url: d.light, hidden: false, modified: now }
+          {
+            id: 'bm_default_streets',
+            name: 'Mapbox Streets',
+            url: d.custom || 'mapbox://styles/mapbox/streets-v12',
+            basemapProvider: 'mapbox',
+            hidden: false,
+            modified: now
+          }
         ];
       }
 
@@ -511,6 +610,35 @@
           t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') +
           '</text></svg>';
         return 'data:image/svg+xml,' + encodeURIComponent(svg);
+      }
+
+      /** Web Mercator XYZ for a lat/lon (e.g. Qatar) at integer zoom — same logic as Basemap designs tab. */
+      function xyzTileFromLatLon(lat, lon, zoom) {
+        var z = Math.max(0, Math.min(22, Math.floor(Number(zoom) || 0)));
+        var latRad = (Number(lat) || 0) * Math.PI / 180;
+        var n = Math.pow(2, z);
+        var x = Math.floor(((Number(lon) || 0) + 180) / 360 * n);
+        var y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= n || y >= n) return null;
+        return { x: x, y: y, z: z };
+      }
+
+      function substituteTileUrlPlaceholders(tpl, z, x, y) {
+        return String(tpl || '')
+          .replace(/\{z\}/gi, String(z))
+          .replace(/\{x\}/gi, String(x))
+          .replace(/\{y\}/gi, String(y))
+          .replace(/\{s\}/gi, 'a');
+      }
+
+      /** One real tile URL for https ArcGIS-style templates — used by new/duplicate story modal previews. */
+      function rasterTileThumbUrl(templateUrl) {
+        var t = String(templateUrl || '').trim();
+        if (!/^https:\/\//i.test(t)) return null;
+        if (!/\{[zyx]\}/i.test(t)) return null;
+        var tile = xyzTileFromLatLon(25.32, 51.18, 8);
+        if (!tile) return null;
+        return substituteTileUrlPlaceholders(t, tile.z, tile.x, tile.y);
       }
 
       function staticThumbUrl(styleUrl, token) {
@@ -569,15 +697,10 @@
       }
 
       function loadStateItems() {
-        try {
-          var raw = localStorage.getItem(LS_V2);
-          if (raw) {
-            var o = JSON.parse(raw);
-            if (o && o.version === 2 && Array.isArray(o.items) && o.items.length) {
-              return o.items;
-            }
-          }
-        } catch (e) {}
+        var P = window.__ATLAS_HOME_BASEMAP_PICKER__;
+        if (P && P._liveStylesDoc && P._liveStylesDoc.version === 2 && Array.isArray(P._liveStylesDoc.items) && P._liveStylesDoc.items.length) {
+          return P._liveStylesDoc.items;
+        }
         return null;
       }
 
@@ -592,33 +715,32 @@
         },
         getInitialSelectionId: function (visibleItems) {
           if (!visibleItems || !visibleItems.length) return '';
-          try {
-            var raw = localStorage.getItem(LS_V2);
-            if (raw) {
-              var o = JSON.parse(raw);
-              var sid = o && o.selectedId;
-              if (sid && visibleItems.some(function (x) { return x.id === sid; })) return sid;
-            }
-          } catch (e) {}
+          var P0 = window.__ATLAS_HOME_BASEMAP_PICKER__;
+          if (P0 && P0._liveStylesDoc && P0._liveStylesDoc.selectedId) {
+            var sid0 = P0._liveStylesDoc.selectedId;
+            if (sid0 && visibleItems.some(function (x) { return x.id === sid0; })) return sid0;
+          }
           return visibleItems[0].id;
         },
         mapToApiBasemap: function (item) {
-          if (!item) return 'basemap';
-          var id = item.id;
-          if (id === 'preset_satellite') return 'satellite';
-          if (id === 'preset_dark') return 'dark';
-          if (id === 'preset_light') return 'light';
+          void item;
           return 'basemap';
         },
         thumbUrlForItem: function (item, token) {
           if (!item) return '';
           var u = staticThumbUrl(item.url, token);
-          return u || placeholderThumb(item.name);
+          if (u) return u;
+          var rt = rasterTileThumbUrl(item.url);
+          if (rt) return rt;
+          return placeholderThumb(item.name);
         },
         largePreviewUrlForItem: function (item, token) {
           if (!item) return '';
           var u = staticLargePreviewUrl(item.url, token);
-          return u || placeholderThumb(item.name);
+          if (u) return u;
+          var rt = rasterTileThumbUrl(item.url);
+          if (rt) return rt;
+          return placeholderThumb(item.name);
         },
         placeholderThumb: placeholderThumb,
         ensureToken: ensureToken,
@@ -626,15 +748,11 @@
          * Align touch_basemap_settings.basemap.type (and touch_default_basemap) with the modal choice
          * before captureBasemapEnvelope / story save. Scene Panel updates this when switching styles; the
          * home new-story picker did not, so the envelope kept the old type and ignored the selection.
+         * @param {string} [styleDisplayNameOpt] — card title for the chosen style (e.g. Basemap list name); stored as basemapName / basemapStyleName when non-empty.
          */
-        applyApiBasemapToTouchBasemapSettings: function (apiBasemap, mapboxStyleUrlOpt) {
-          var t = String(apiBasemap || 'basemap').toLowerCase();
-          if (t === 'sat') t = 'satellite';
+        applyApiBasemapToTouchBasemapSettings: function (apiBasemap, mapboxStyleUrlOpt, styleDisplayNameOpt) {
+          void apiBasemap;
           var type = 'basemap';
-          if (t === 'satellite') type = 'satellite';
-          else if (t === 'dark') type = 'dark';
-          else if (t === 'light') type = 'light';
-          else if (t === 'basemap') type = 'basemap';
           var o = {};
           try {
             var raw = localStorage.getItem('touch_basemap_settings');
@@ -642,30 +760,52 @@
           } catch (e) {}
           if (!o || typeof o !== 'object') o = {};
           o.basemap = Object.assign({}, o.basemap && typeof o.basemap === 'object' ? o.basemap : {}, { type: type });
-          if (type === 'basemap') {
-            var u =
-              mapboxStyleUrlOpt != null && String(mapboxStyleUrlOpt).trim() !== ''
-                ? String(mapboxStyleUrlOpt).trim()
-                : '';
-            if (u) {
-              o.basemap.mapboxStyleUrl = u;
-            } else if (o.basemap) {
+          var u =
+            mapboxStyleUrlOpt != null && String(mapboxStyleUrlOpt).trim() !== ''
+              ? String(mapboxStyleUrlOpt).trim()
+              : '';
+          if (u) {
+            o.basemap.mapboxStyleUrl = u;
+            o.basemap.basemapUri = u;
+            if (/^mapbox:\/\//i.test(u)) {
+              o.basemap.basemapProvider = 'mapbox';
+            } else if (/^https:\/\//i.test(u)) {
+              o.basemap.basemapProvider = 'esri';
+            } else {
               try {
-                delete o.basemap.mapboxStyleUrl;
-              } catch (eDel) {}
+                var engD =
+                  (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.basemapProvider) ||
+                  'leaflet';
+                o.basemap.basemapProvider =
+                  window.MapCore && typeof MapCore.normalizeBasemapProvider === 'function'
+                    ? MapCore.normalizeBasemapProvider(engD)
+                    : 'leaflet';
+              } catch (eProv) {}
             }
           } else if (o.basemap) {
             try {
               delete o.basemap.mapboxStyleUrl;
-            } catch (eDel2) {}
+              delete o.basemap.basemapUri;
+            } catch (eDel) {}
           }
+          var dispNm =
+            styleDisplayNameOpt != null && String(styleDisplayNameOpt).trim() !== ''
+              ? String(styleDisplayNameOpt).trim().slice(0, 120)
+              : '';
+          if (dispNm && o.basemap && typeof o.basemap === 'object') {
+            o.basemap.basemapName = dispNm;
+            o.basemap.basemapStyleName = dispNm;
+          }
+          try {
+            if (o.basemap && typeof o.basemap === 'object' && window.MapCore && typeof MapCore.syncBasemapCanonicalFields === 'function') {
+              MapCore.syncBasemapCanonicalFields(o.basemap);
+            }
+          } catch (eSync) {}
           try {
             localStorage.setItem('touch_basemap_settings', JSON.stringify(o));
           } catch (e2) {}
-          var defBm =
-            type === 'satellite' ? 'satellite' : type === 'dark' ? 'dark' : type === 'light' ? 'light' : 'basemap';
           try {
-            localStorage.setItem('touch_default_basemap', defBm);
+            localStorage.setItem('touch_default_basemap', 'basemap');
           } catch (e3) {}
         }
       };
@@ -674,13 +814,19 @@
     refreshAuthFromServer();
 
     (function wireHomeTabsAndBasemap() {
-      var LS_V1 = 'atlas_home_basemap_preview_urls_v1';
-      var LS_V2 = 'atlas_home_basemap_styles_v2';
       var previewMapInstance = null;
+      var previewLeafletMap = null;
+      var homeInlineMapboxMap = null;
+      var homeInlineLeafletMap = null;
+      var homeInlinePreviewEpoch = 0;
+      var previewModalMapEpoch = 0;
+      var homeLeafletPendingCbs = [];
+      var homeLeafletLoadState = 'idle';
       var mapboxTokenCache = null;
       var mapboxTokenPromise = null;
       var state = null;
       var editTargetId = null;
+      var savePresetFromEnginePendingUrl = null;
 
       function el(id) {
         return document.getElementById(id);
@@ -690,10 +836,9 @@
         var m = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
         if (!m || typeof m !== 'object') m = {};
         return {
-          custom: String(m.mapboxStyleUrl || m.mapboxQatarStyleUrl || '').trim(),
-          satellite: String(m.mapboxSatelliteStyleUrl || 'mapbox://styles/mapbox/satellite-v9').trim(),
-          dark: 'mapbox://styles/mapbox/dark-v11',
-          light: 'mapbox://styles/mapbox/light-v11'
+          custom:
+            String(m.mapboxStyleUrl || m.mapboxQatarStyleUrl || '').trim() ||
+            'mapbox://styles/mapbox/streets-v12'
         };
       }
 
@@ -701,51 +846,38 @@
         var d = defaultsFromConfig();
         var now = Date.now();
         return [
-          { id: 'preset_custom', name: 'Custom', url: d.custom || 'mapbox://styles/mapbox/dark-v11', hidden: false, modified: now },
-          { id: 'preset_satellite', name: 'Satellite', url: d.satellite, hidden: false, modified: now },
-          { id: 'preset_dark', name: 'Dark Atlas', url: d.dark, hidden: false, modified: now },
-          { id: 'preset_light', name: 'Light Paper', url: d.light, hidden: false, modified: now }
+          {
+            id: 'bm_default_streets',
+            name: 'Mapbox Streets',
+            url: d.custom || 'mapbox://styles/mapbox/streets-v12',
+            basemapProvider: 'mapbox',
+            hidden: false,
+            modified: now
+          }
         ];
       }
 
-      function migrateFromV1(v1) {
-        var items = defaultPresetItems();
-        if (v1 && typeof v1 === 'object') {
-          if (v1.custom != null && String(v1.custom).trim() !== '') items[0].url = String(v1.custom).trim();
-          if (v1.satellite != null && String(v1.satellite).trim() !== '') items[1].url = String(v1.satellite).trim();
-          if (v1.dark != null && String(v1.dark).trim() !== '') items[2].url = String(v1.dark).trim();
-          if (v1.light != null && String(v1.light).trim() !== '') items[3].url = String(v1.light).trim();
-        }
-        return { version: 2, selectedId: items[0].id, items: items };
-      }
-
       function loadState() {
-        try {
-          var raw = localStorage.getItem(LS_V2);
-          if (raw) {
-            var o = JSON.parse(raw);
-            if (o && o.version === 2 && Array.isArray(o.items) && o.items.length) {
-              return normalizeState(o);
-            }
-          }
-        } catch (e) {}
-        var v1 = null;
-        try {
-          var r1 = localStorage.getItem(LS_V1);
-          if (r1) v1 = JSON.parse(r1);
-        } catch (e2) {}
-        return migrateFromV1(v1 && typeof v1 === 'object' ? v1 : null);
+        var items = defaultPresetItems();
+        return normalizeState({ version: 2, selectedId: items[0] ? items[0].id : '', items: items });
       }
 
       function normalizeState(o) {
         var items = o.items.map(function (it) {
-          return {
+          var row = {
             id: String(it.id || genId()),
             name: String(it.name || 'Basemap').slice(0, 120),
             url: String(it.url || '').trim(),
             hidden: !!it.hidden,
             modified: typeof it.modified === 'number' ? it.modified : Date.now()
           };
+          var bp = String(
+            it.basemapProvider != null ? it.basemapProvider : it.provider != null ? it.provider : it.source != null ? it.source : ''
+          )
+            .trim()
+            .toLowerCase();
+          if (bp === 'mapbox' || bp === 'esri' || bp === 'leaflet') row.basemapProvider = bp;
+          return row;
         });
         var sel = o.selectedId && items.some(function (x) { return x.id === o.selectedId; }) ? o.selectedId : items[0].id;
         return { version: 2, selectedId: sel, items: items };
@@ -756,10 +888,221 @@
         return 'bm_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
       }
 
-      function saveState() {
+      function persistLiveStylesDoc(doc) {
+        if (!doc || !doc.items) return;
         try {
-          localStorage.setItem(LS_V2, JSON.stringify(state));
-        } catch (e) {}
+          window.__ATLAS_HOME_BASEMAP_STYLES_DOC__ = {
+            version: doc.version,
+            selectedId: doc.selectedId,
+            items: doc.items
+          };
+        } catch (e0) {}
+        var P = window.__ATLAS_HOME_BASEMAP_PICKER__;
+        if (P) {
+          P._liveStylesDoc = { version: doc.version, selectedId: doc.selectedId, items: doc.items };
+        }
+      }
+
+      function apiDocToState(doc) {
+        if (!doc || doc.version !== 2 || !Array.isArray(doc.items) || !doc.items.length) return null;
+        return normalizeState(doc);
+      }
+
+      /** DB mode uses per-user API; file/project mode uses JSON files under assets/basemap-styles/. */
+      function resolveBasemapCatalogUrl(cb) {
+        var u =
+          typeof window !== 'undefined' && window.__ATLAS_STORIES_USE_DATABASE__ === true
+            ? '/api/user/home-basemap-styles'
+            : '/api/project/basemap-styles';
+        if (cb) cb(u);
+      }
+
+      function pushStateToServer(nextState, cb) {
+        var doc = { version: nextState.version, selectedId: nextState.selectedId, items: nextState.items };
+        resolveBasemapCatalogUrl(function (url) {
+          fetch(url, {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ document: doc })
+          })
+            .then(function (r) {
+              var okServer = r.ok;
+              var st = r.status;
+              return r.text().then(function (text) {
+                var j = {};
+                if (text) {
+                  try {
+                    j = JSON.parse(text);
+                  } catch (eParse) {
+                    j = { detail: String(text || '').trim().slice(0, 240) };
+                  }
+                }
+                if (cb) cb(okServer, st, j);
+              });
+            })
+            .catch(function () {
+              if (cb) cb(false, 0, {});
+            });
+        });
+      }
+
+      var saveStateTimer = null;
+      function saveState() {
+        if (!state) return;
+        clearTimeout(saveStateTimer);
+        saveStateTimer = setTimeout(function () {
+          pushStateToServer(state, function (ok, status, errBody) {
+            errBody = errBody || {};
+            if (ok) {
+              var merged = apiDocToState(errBody.document);
+              if (merged) {
+                state = merged;
+              }
+              persistLiveStylesDoc({ version: state.version, selectedId: state.selectedId, items: state.items });
+              if (typeof window.__ATLAS_REFRESH_SCENE_SAVED_BASEMAP__ === 'function') {
+                try {
+                  window.__ATLAS_REFRESH_SCENE_SAVED_BASEMAP__();
+                } catch (eRf) {}
+              }
+              setBasemapStatus('', false);
+            } else {
+              if (status === 401) {
+                if (errBody.totpSetupRequired) {
+                  setBasemapStatus(
+                    'Finish two-factor setup (TOTP) in Account settings before basemap styles can be saved.',
+                    true
+                  );
+                } else if (errBody.fileAuthMode) {
+                  setBasemapStatus('Sign in (file auth) to save basemap JSON files on the server.', true);
+                } else {
+                  setBasemapStatus('Sign in to save basemap styles to your account.', true);
+                }
+              } else if (status === 503) {
+                setBasemapStatus(
+                  'Account database is not available for this basemap API. Use project files (assets/basemap-styles/) via Node server or enable PostgreSQL/Oracle.',
+                  true
+                );
+              } else if (status === 404 || status === 0) {
+                setBasemapStatus(
+                  'Could not save: start the app with Node (server.js) so PUT /api/project/basemap-styles can write assets/basemap-styles/*.json.',
+                  true
+                );
+              } else {
+                var hint = errBody.detail || errBody.error || errBody.code || '';
+                var tail = hint ? ' (' + hint + ')' : '';
+                setBasemapStatus('Could not save basemap styles to the server.' + tail, true);
+              }
+            }
+          });
+        }, 280);
+      }
+
+      window.__ATLAS_HOME_SAVE_BASEMAP_STYLES_DOC__ = function (doc) {
+        var ns = apiDocToState(doc);
+        if (!ns) return;
+        persistLiveStylesDoc(ns);
+        if (state) {
+          state.version = ns.version;
+          state.selectedId = ns.selectedId;
+          state.items = ns.items;
+          saveState();
+        } else {
+          pushStateToServer(ns, function () {});
+        }
+      };
+
+      function bootstrapBasemapStateFromServer() {
+        resolveBasemapCatalogUrl(function (url) {
+          fetch(url, { method: 'GET', credentials: 'same-origin', cache: 'no-store' })
+            .then(function (r) {
+              var ok = r.ok;
+              var st = r.status;
+              return r.text().then(function (text) {
+                var j = {};
+                if (text) {
+                  try {
+                    j = JSON.parse(text);
+                  } catch (eJ) {
+                    j = { error: String(text || '').trim().slice(0, 120) };
+                  }
+                }
+                return { ok: ok, status: st, j: j };
+              });
+            })
+            .then(function (pack) {
+              if (pack && pack.ok) {
+                var doc = pack.j && pack.j.document;
+                var fromSrv = apiDocToState(doc);
+                if (fromSrv) {
+                  state = fromSrv;
+                  persistLiveStylesDoc({ version: state.version, selectedId: state.selectedId, items: state.items });
+                  renderCards();
+                  setBasemapStatus('', false);
+                  if (typeof window.__ATLAS_REFRESH_SCENE_SAVED_BASEMAP__ === 'function') {
+                    try {
+                      window.__ATLAS_REFRESH_SCENE_SAVED_BASEMAP__();
+                    } catch (eRs) {}
+                  }
+                  return;
+                }
+                persistLiveStylesDoc({ version: state.version, selectedId: state.selectedId, items: state.items });
+                renderCards();
+                pushStateToServer(state, function (ok) {
+                  if (ok && typeof window.__ATLAS_REFRESH_SCENE_SAVED_BASEMAP__ === 'function') {
+                    try {
+                      window.__ATLAS_REFRESH_SCENE_SAVED_BASEMAP__();
+                    } catch (e3) {}
+                  }
+                });
+                return;
+              }
+
+              persistLiveStylesDoc({ version: state.version, selectedId: state.selectedId, items: state.items });
+              renderCards();
+              if (pack && pack.status === 401) {
+                if (pack.j && pack.j.totpSetupRequired) {
+                  setBasemapStatus(
+                    'Finish two-factor setup (TOTP) in Account settings to load and save basemap styles.',
+                    true
+                  );
+                } else {
+                  setBasemapStatus('Sign in to load basemap styles from your account.', true);
+                }
+                return;
+              }
+              if (pack && pack.status === 503) {
+                setBasemapStatus(
+                  'This basemap API needs a database account store. For file-only mode use Node server.js and assets/basemap-styles/.',
+                  true
+                );
+                return;
+              }
+              if (pack && pack.status === 404) {
+                setBasemapStatus(
+                  'Basemap API not found (e.g. Live Server). Run Node server.js to load and save assets/basemap-styles/*.json.',
+                  true
+                );
+                return;
+              }
+              if (pack && pack.j && (pack.j.detail || pack.j.error)) {
+                setBasemapStatus(
+                  'Could not load basemap styles: ' + (pack.j.detail || pack.j.error) + '. Using defaults from this page.',
+                  true
+                );
+                return;
+              }
+              setBasemapStatus(
+                'Using built-in defaults. Run server.js to read or edit JSON under assets/basemap-styles/.',
+                false
+              );
+            })
+            .catch(function () {
+              persistLiveStylesDoc({ version: state.version, selectedId: state.selectedId, items: state.items });
+              renderCards();
+              setBasemapStatus('Using defaults (network error). Run server.js for assets/basemap-styles/.', true);
+            });
+        });
       }
 
       function parseMapboxStyleUrl(url) {
@@ -818,6 +1161,38 @@
         );
       }
 
+      /** Web Mercator XYZ for a lat/lon (e.g. Qatar) at integer zoom. */
+      function xyzTileFromLatLon(lat, lon, zoom) {
+        var z = Math.max(0, Math.min(22, Math.floor(Number(zoom) || 0)));
+        var latRad = (Number(lat) || 0) * Math.PI / 180;
+        var n = Math.pow(2, z);
+        var x = Math.floor(((Number(lon) || 0) + 180) / 360 * n);
+        var y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= n || y >= n) return null;
+        return { x: x, y: y, z: z };
+      }
+
+      function substituteTileUrlPlaceholders(tpl, z, x, y) {
+        return String(tpl || '')
+          .replace(/\{z\}/gi, String(z))
+          .replace(/\{x\}/gi, String(x))
+          .replace(/\{y\}/gi, String(y))
+          .replace(/\{s\}/gi, 'a');
+      }
+
+      /**
+       * One real tile URL for https templates ({z}/{x}/{y}) — used as <img src> for card thumbs.
+       * Falls back to null if the URL is not a substitutable template.
+       */
+      function rasterTileThumbUrl(templateUrl) {
+        var t = String(templateUrl || '').trim();
+        if (!/^https:\/\//i.test(t)) return null;
+        if (!/\{[zyx]\}/i.test(t)) return null;
+        var tile = xyzTileFromLatLon(25.32, 51.18, 8);
+        if (!tile) return null;
+        return substituteTileUrlPlaceholders(t, tile.z, tile.x, tile.y);
+      }
+
       function ensureMapboxToken() {
         if (mapboxTokenCache) return Promise.resolve(mapboxTokenCache);
         if (mapboxTokenPromise) return mapboxTokenPromise;
@@ -843,6 +1218,511 @@
         m.classList.toggle('atlas-home__basemap-status--err', !!isErr);
       }
 
+      var HOME_ENGINE_LS = 'touch_map_engine_prefs_v1';
+      var HOME_BASEMAP_LS = 'touch_basemap_settings';
+      var HOME_MAPBOX_STYLE_PRESETS = [
+        { value: 'mapbox://styles/mapbox/standard', label: 'Mapbox Standard' },
+        { value: 'mapbox://styles/mapbox/streets-v12', label: 'Streets' },
+        { value: 'mapbox://styles/mapbox/outdoors-v12', label: 'Outdoors' },
+        { value: 'mapbox://styles/mapbox/light-v11', label: 'Light' },
+        { value: 'mapbox://styles/mapbox/dark-v11', label: 'Dark' },
+        { value: 'mapbox://styles/mapbox/navigation-day-v1', label: 'Navigation day' },
+        { value: 'mapbox://styles/mapbox/navigation-night-v1', label: 'Navigation night' }
+      ];
+      var HOME_MAPBOX_STYLE_CONFIG_FALLBACK = {
+        value: '',
+        label: 'Fallback: config.js / saved custom URL',
+        title: 'Uses your saved mapboxStyleUrl when set; otherwise config or Home preset defaults.'
+      };
+
+      /** Non-empty Mapbox / style JSON URLs from config for the Home Mapbox dropdown (deduped). */
+      function getHomeMapboxConfigStyleOptions() {
+        var out = [];
+        var seen = {};
+        function push(label, url) {
+          var u = String(url || '').trim();
+          if (!u || seen[u]) return;
+          if (u.indexOf('mapbox://') !== 0 && u.indexOf('https://') !== 0) return;
+          seen[u] = true;
+          out.push({ value: u, label: String(label || 'Config style').slice(0, 96) });
+        }
+        var ch = (window.TOUCH_CONFIG && window.TOUCH_CONFIG.countryHighlights) || {};
+        push('Config: main (mapboxStyleUrl)', ch.mapboxStyleUrl);
+        push('Config: Qatar (mapboxQatarStyleUrl)', ch.mapboxQatarStyleUrl);
+        push('Config: satellite (mapboxSatelliteStyleUrl)', ch.mapboxSatelliteStyleUrl);
+        var extras = ch.mapboxCustomStylePresets;
+        if (Array.isArray(extras)) {
+          extras.forEach(function (row, i) {
+            if (!row || typeof row !== 'object') return;
+            push(row.label || 'Custom ' + (i + 1), row.url);
+          });
+        }
+        return out;
+      }
+
+      function normalizeHomeBasemapEngine(raw) {
+        var p = String(raw || 'leaflet').toLowerCase();
+        if (p === 'mapbox') return 'mapbox';
+        if (p === 'esri') return 'esri';
+        return 'leaflet';
+      }
+
+      function resolveHomeBasemapEngine() {
+        var m = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
+        return normalizeHomeBasemapEngine(m && m.basemapProvider);
+      }
+
+      /**
+       * Same idea as "+ New basemap": ask for a name and append a style row, but the URL comes from the
+       * Mapbox or Esri preset controls (what you see in Live preview).
+       */
+      function promptCreateBasemapFromCurrentPreset() {
+        if (!state) return;
+        var eng = resolveHomeBasemapEngine();
+        var url = '';
+        if (eng === 'mapbox') {
+          var mbSel = el('atlas-home-mapbox-style-select');
+          if (!mbSel) {
+            setBasemapStatus('Mapbox preset list is not ready yet.', true);
+            return;
+          }
+          url = resolveHomeMapboxDropdownToPreviewUrl(mbSel.value);
+          if (!/^mapbox:\/\//i.test(url) && !/^https:\/\//i.test(url)) {
+            setBasemapStatus('Pick a Mapbox style from the dropdown (mapbox://… or https:// style JSON).', true);
+            return;
+          }
+        } else if (eng === 'esri') {
+          var esSel = el('atlas-home-esri-style-select');
+          var slot = getHomeEsriActiveSlotFromDom();
+          var U = window.TOUCH_esriBasemapCatalog;
+          if (esSel && esSel.value && String(esSel.value).trim()) {
+            url = String(esSel.value).trim();
+          } else if (U && typeof U.getResolvedEsriTileUrlForSlot === 'function') {
+            url = String(U.getResolvedEsriTileUrlForSlot(slot) || '').trim();
+          }
+          if (!url || !isLikelyRasterTileUrl(url)) {
+            setBasemapStatus('Pick an ArcGIS tiled layer from the dropdown first.', true);
+            return;
+          }
+        } else {
+          setBasemapStatus('Choose Mapbox or Esri above, reload the page, then try again.', true);
+          return;
+        }
+        openSavePresetFromEngineModal(url);
+      }
+
+      function openSavePresetFromEngineModal(url) {
+        savePresetFromEnginePendingUrl = url != null ? String(url).trim() : '';
+        var modal = el('atlas-home-basemap-save-preset-modal');
+        var inp = el('atlas-home-basemap-save-preset-name');
+        var err = el('atlas-home-basemap-save-preset-err');
+        if (!modal || !inp) return;
+        if (err) {
+          err.hidden = true;
+          err.textContent = '';
+        }
+        inp.value = nextUniqueBasemapDisplayName('New basemap');
+        modal.hidden = false;
+        modal.setAttribute('aria-hidden', 'false');
+        setTimeout(function () {
+          try {
+            inp.focus();
+            inp.select();
+          } catch (eF) {}
+        }, 50);
+      }
+
+      function closeSavePresetFromEngineModal() {
+        savePresetFromEnginePendingUrl = null;
+        var modal = el('atlas-home-basemap-save-preset-modal');
+        if (modal) {
+          modal.hidden = true;
+          modal.setAttribute('aria-hidden', 'true');
+        }
+      }
+
+      function submitSavePresetFromEngineModal() {
+        var url = savePresetFromEnginePendingUrl;
+        var inp = el('atlas-home-basemap-save-preset-name');
+        var err = el('atlas-home-basemap-save-preset-err');
+        if (!url || !state) {
+          closeSavePresetFromEngineModal();
+          return;
+        }
+        var nm = String(inp && inp.value ? inp.value : '').trim();
+        if (!nm) {
+          if (err) {
+            err.textContent = 'Enter a name for this basemap.';
+            err.hidden = false;
+          }
+          return;
+        }
+        if (isBasemapDisplayNameTaken(nm, null)) {
+          if (err) {
+            err.textContent = 'Another basemap style already uses that name. Choose a different name.';
+            err.hidden = false;
+          }
+          return;
+        }
+        if (err) {
+          err.hidden = true;
+          err.textContent = '';
+        }
+        var item = {
+          id: genId(),
+          name: nm.slice(0, 120),
+          url: url,
+          hidden: false,
+          modified: Date.now()
+        };
+        state.items.push(item);
+        state.selectedId = item.id;
+        saveState();
+        renderCards();
+        closeSavePresetFromEngineModal();
+        setBasemapStatus('Added “' + nm.slice(0, 60) + '” to your list. It appears in Scene → BASEMAP with your other designs.', false);
+        if (typeof window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__ === 'function') {
+          window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__();
+        }
+      }
+
+      function wireSavePresetFromEngineModal() {
+        var modal = el('atlas-home-basemap-save-preset-modal');
+        var cancel = el('atlas-home-basemap-save-preset-cancel');
+        var submit = el('atlas-home-basemap-save-preset-submit');
+        var nameInp = el('atlas-home-basemap-save-preset-name');
+        if (modal) {
+          modal.addEventListener('click', function (e) {
+            if (e.target.getAttribute && e.target.getAttribute('data-atlas-basemap-save-preset-close') === '1') {
+              closeSavePresetFromEngineModal();
+            }
+          });
+        }
+        if (cancel) cancel.addEventListener('click', closeSavePresetFromEngineModal);
+        if (submit) submit.addEventListener('click', submitSavePresetFromEngineModal);
+        if (nameInp) {
+          nameInp.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              submitSavePresetFromEngineModal();
+            }
+          });
+        }
+      }
+
+      /** Mapbox dropdown value → style URL for live preview (does not write storage). */
+      function resolveHomeMapboxDropdownToPreviewUrl(val) {
+        var v = val != null ? String(val).trim() : '';
+        if (/^mapbox:\/\//i.test(v) || /^https:\/\//i.test(v)) return v;
+        var d = defaultsFromConfig();
+        return v || d.custom || 'mapbox://styles/mapbox/streets-v12';
+      }
+
+      function getHomeEsriActiveSlotFromDom() {
+        var panel = el('atlas-home-basemap-engine-panel');
+        if (!panel) return 'basemap';
+        var active = panel.querySelector('.atlas-home-esri-slot-btn--active');
+        var sl = active && active.getAttribute('data-esri-slot');
+        return sl === 'satellite' || sl === 'dark' || sl === 'light' || sl === 'basemap' ? sl : 'basemap';
+      }
+
+      function wireHomeBasemapEnginePanel() {
+        var panel = el('atlas-home-basemap-engine-panel');
+        if (!panel || panel.dataset.touchHomeEngineBound) return;
+        panel.dataset.touchHomeEngineBound = '1';
+
+        var engineMb = el('atlas-home-basemap-engine-mapbox');
+        var engineEs = el('atlas-home-basemap-engine-esri');
+        var leafletNote = el('atlas-home-basemap-engine-leaflet-note');
+        var mbWrap = el('atlas-home-mapbox-styles-wrap');
+        var mbSel = el('atlas-home-mapbox-style-select');
+        var esWrap = el('atlas-home-esri-styles-wrap');
+        var esSel = el('atlas-home-esri-style-select');
+        var esStat = el('atlas-home-esri-style-status');
+        var homeEsriActiveSlot = 'basemap';
+
+        function syncHomeEngineRadios() {
+          var eng = resolveHomeBasemapEngine();
+          if (engineMb) engineMb.checked = eng === 'mapbox';
+          if (engineEs) engineEs.checked = eng === 'esri';
+          if (eng !== 'mapbox' && eng !== 'esri') {
+            if (engineMb) engineMb.checked = false;
+            if (engineEs) engineEs.checked = false;
+          }
+        }
+
+        function syncHomeEngineWraps() {
+          var eng = resolveHomeBasemapEngine();
+          if (leafletNote) leafletNote.hidden = eng === 'mapbox' || eng === 'esri';
+          if (mbWrap) mbWrap.hidden = eng !== 'mapbox';
+          if (esWrap) esWrap.hidden = eng !== 'esri';
+        }
+
+        function populateHomeMapboxStyleSelect() {
+          if (!mbSel) return;
+          mbSel.innerHTML = '';
+          var ogLib = document.createElement('optgroup');
+          ogLib.label = 'Mapbox library';
+          HOME_MAPBOX_STYLE_PRESETS.forEach(function (p) {
+            var o = document.createElement('option');
+            o.value = p.value;
+            o.textContent = p.label;
+            ogLib.appendChild(o);
+          });
+          mbSel.appendChild(ogLib);
+          var cfgOpts = getHomeMapboxConfigStyleOptions();
+          if (cfgOpts.length) {
+            var ogCfg = document.createElement('optgroup');
+            ogCfg.label = 'From config.js';
+            cfgOpts.forEach(function (row) {
+              var oc = document.createElement('option');
+              oc.value = row.value;
+              oc.textContent = row.label;
+              oc.title = row.value.length > 200 ? row.value.slice(0, 200) + '…' : row.value;
+              ogCfg.appendChild(oc);
+            });
+            mbSel.appendChild(ogCfg);
+          }
+          var ogOther = document.createElement('optgroup');
+          ogOther.label = 'Saved / fallback';
+          var fb = HOME_MAPBOX_STYLE_CONFIG_FALLBACK;
+          var oFb = document.createElement('option');
+          oFb.value = fb.value;
+          oFb.textContent = fb.label;
+          if (fb.title) oFb.title = fb.title;
+          ogOther.appendChild(oFb);
+          mbSel.appendChild(ogOther);
+          var cur = '';
+          try {
+            var raw = localStorage.getItem(HOME_BASEMAP_LS);
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              var u = parsed && parsed.basemap && typeof parsed.basemap.mapboxStyleUrl === 'string' ? parsed.basemap.mapboxStyleUrl.trim() : '';
+              cur = u;
+            }
+          } catch (eCur) {}
+          var hit = false;
+          Array.prototype.forEach.call(mbSel.options, function (o) {
+            if (o.value === cur) {
+              mbSel.value = o.value;
+              hit = true;
+            }
+          });
+          if (!hit) mbSel.value = '';
+          if (typeof window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__ === 'function') {
+            window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__();
+          }
+        }
+
+        function syncHomeEsriSlotButtons() {
+          var btns = panel.querySelectorAll('.atlas-home-esri-slot-btn');
+          Array.prototype.forEach.call(btns, function (b) {
+            var sl = b.getAttribute('data-esri-slot') || '';
+            b.classList.toggle('atlas-home-esri-slot-btn--active', sl === homeEsriActiveSlot);
+          });
+        }
+
+        function syncHomeEsriStyleSelectValue() {
+          if (!esSel || !esWrap || esWrap.hidden) return;
+          var U = window.TOUCH_esriBasemapCatalog;
+          var cur =
+            U && typeof U.getResolvedEsriTileUrlForSlot === 'function' ? U.getResolvedEsriTileUrlForSlot(homeEsriActiveSlot) : '';
+          var hit = false;
+          Array.prototype.forEach.call(esSel.options, function (o) {
+            if (o.value && o.value === cur) {
+              esSel.value = o.value;
+              hit = true;
+            }
+          });
+          if (!hit) esSel.value = '';
+        }
+
+        function populateHomeEsriStyleSelect(force) {
+          if (!esSel || resolveHomeBasemapEngine() !== 'esri') return Promise.resolve();
+          if (!force && esSel.options.length > 1) {
+            syncHomeEsriStyleSelectValue();
+            return Promise.resolve();
+          }
+          esSel.innerHTML = '';
+          if (esStat) {
+            esStat.textContent = 'Loading Esri catalog…';
+            esStat.hidden = false;
+          }
+          var items = [];
+          var U = window.TOUCH_esriBasemapCatalog;
+          return Promise.resolve()
+            .then(function () {
+              if (U && typeof U.loadEsriBasemapCatalog === 'function') {
+                return U.loadEsriBasemapCatalog();
+              }
+              return [];
+            })
+            .then(function (list) {
+              items = Array.isArray(list) ? list : [];
+            })
+            .catch(function () {
+              if (esStat) {
+                esStat.textContent = 'Could not load catalog (network).';
+                esStat.hidden = false;
+              }
+            })
+            .then(function () {
+              if (esStat) {
+                if (items.length) {
+                  esStat.textContent = 'Layers: ' + items.length + ' (tiled MapServer)';
+                  esStat.hidden = false;
+                } else if (!esStat.textContent || esStat.textContent.indexOf('Could not') === -1) {
+                  esStat.textContent = 'Catalog empty or disabled in config.';
+                  esStat.hidden = false;
+                }
+              }
+              items.forEach(function (it) {
+                var o = document.createElement('option');
+                o.value = it.tileTemplate;
+                o.textContent = it.name || it.id;
+                o.title = it.id;
+                esSel.appendChild(o);
+              });
+              var optFallback = document.createElement('option');
+              optFallback.value = '';
+              optFallback.textContent =
+                items.length > 0
+                  ? 'Fallback: config.js tileTemplates & slot defaults'
+                  : 'Fallback: config.js tileTemplates (catalog unavailable)';
+              optFallback.title =
+                'Uses TOUCH_CONFIG.map.esriBasemap.tileTemplates (or built-in ArcGIS defaults) when no catalog layer is selected.';
+              esSel.appendChild(optFallback);
+              syncHomeEsriStyleSelectValue();
+              if (typeof window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__ === 'function') {
+                window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__();
+              }
+            });
+        }
+
+        function refreshHomeBasemapEngineUi() {
+          syncHomeEngineRadios();
+          syncHomeEngineWraps();
+          populateHomeMapboxStyleSelect();
+          populateHomeEsriStyleSelect(false).catch(function () {});
+        }
+
+        function mergeHomeBasemapProviderIntoTouchSettings(provider) {
+          try {
+            var raw = localStorage.getItem('touch_basemap_settings');
+            var o = raw ? JSON.parse(raw) : {};
+            var base = o && typeof o === 'object' ? o : {};
+            var bm0 = base.basemap && typeof base.basemap === 'object' ? base.basemap : {};
+            var nextBm = Object.assign({}, bm0, { basemapProvider: provider });
+            var MC = window.MapCore;
+            if (MC && typeof MC.normalizeBasemapProvider === 'function') {
+              nextBm.basemapProvider = MC.normalizeBasemapProvider(provider);
+            }
+            if (MC && typeof MC.syncBasemapCanonicalFields === 'function') {
+              MC.syncBasemapCanonicalFields(nextBm);
+            }
+            localStorage.setItem('touch_basemap_settings', JSON.stringify(Object.assign({}, base, { basemap: nextBm })));
+          } catch (eM) {}
+        }
+
+        function atlasHomeConfirmReload(message, title) {
+          if (window.touchDialogs && typeof window.touchDialogs.confirm === 'function') {
+            return window.touchDialogs.confirm(message, title || 'Basemap engine', {
+              okText: 'Reload',
+              cancelText: 'Cancel'
+            });
+          }
+          return Promise.resolve(!!window.confirm(message));
+        }
+        if (engineMb) {
+          engineMb.addEventListener('change', function () {
+            if (!engineMb.checked) return;
+            if (resolveHomeBasemapEngine() === 'mapbox') return;
+            Promise.resolve(
+              atlasHomeConfirmReload(
+                'Switch basemap engine to Mapbox and reload the page?',
+                'Switch to Mapbox'
+              )
+            ).then(function (ok) {
+              if (!ok) {
+                syncHomeEngineRadios();
+                return;
+              }
+              try {
+                localStorage.setItem(HOME_ENGINE_LS, JSON.stringify({ basemapProvider: 'mapbox' }));
+                mergeHomeBasemapProviderIntoTouchSettings('mapbox');
+              } catch (eEng) {}
+              window.location.reload();
+            });
+          });
+        }
+        if (engineEs) {
+          engineEs.addEventListener('change', function () {
+            if (!engineEs.checked) return;
+            if (resolveHomeBasemapEngine() === 'esri') return;
+            Promise.resolve(
+              atlasHomeConfirmReload(
+                'Switch basemap engine to Esri (ArcGIS tiles) and reload the page?',
+                'Switch to Esri'
+              )
+            ).then(function (ok) {
+              if (!ok) {
+                syncHomeEngineRadios();
+                return;
+              }
+              try {
+                localStorage.setItem(HOME_ENGINE_LS, JSON.stringify({ basemapProvider: 'esri' }));
+                mergeHomeBasemapProviderIntoTouchSettings('esri');
+              } catch (eEng2) {}
+              window.location.reload();
+            });
+          });
+        }
+        if (mbSel) {
+          mbSel.addEventListener('change', function () {
+            if (resolveHomeBasemapEngine() !== 'mapbox') return;
+            if (typeof window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__ === 'function') {
+              window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__();
+            }
+          });
+        }
+        var mbCreate = el('atlas-home-mapbox-create-named');
+        if (mbCreate && !mbCreate.dataset.touchCreateNamedBound) {
+          mbCreate.dataset.touchCreateNamedBound = '1';
+          mbCreate.addEventListener('click', promptCreateBasemapFromCurrentPreset);
+        }
+        if (esSel) {
+          esSel.addEventListener('change', function () {
+            if (resolveHomeBasemapEngine() !== 'esri') return;
+            if (typeof window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__ === 'function') {
+              window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__();
+            }
+          });
+        }
+        var esCreate = el('atlas-home-esri-create-named');
+        if (esCreate && !esCreate.dataset.touchCreateNamedBound) {
+          esCreate.dataset.touchCreateNamedBound = '1';
+          esCreate.addEventListener('click', promptCreateBasemapFromCurrentPreset);
+        }
+        var slotRow = panel.querySelector('.atlas-home-esri-slots');
+        if (slotRow) {
+          slotRow.addEventListener('click', function (e) {
+            var btn = e.target && e.target.closest('.atlas-home-esri-slot-btn');
+            if (!btn) return;
+            var sl = btn.getAttribute('data-esri-slot');
+            if (!sl) return;
+            homeEsriActiveSlot = sl;
+            syncHomeEsriSlotButtons();
+            syncHomeEsriStyleSelectValue();
+            if (typeof window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__ === 'function') {
+              window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__();
+            }
+          });
+        }
+
+        window.__ATLAS_HOME_REFRESH_BASEMAP_ENGINE__ = refreshHomeBasemapEngineUi;
+        refreshHomeBasemapEngineUi();
+      }
+
       function setPreviewMsg(text, isErr) {
         var m = el('atlas-basemap-preview-msg');
         if (!m) return;
@@ -859,6 +1739,7 @@
         };
         s.onerror = function () {
           setPreviewMsg('Could not load Mapbox GL.', true);
+          setInlinePreviewMsg('Could not load Mapbox GL.', true);
         };
         document.head.appendChild(s);
       }
@@ -870,46 +1751,394 @@
           } catch (e) {}
           previewMapInstance = null;
         }
+        if (previewLeafletMap) {
+          try {
+            previewLeafletMap.remove();
+          } catch (eLf) {}
+          previewLeafletMap = null;
+        }
+      }
+
+      function destroyInlinePreviewMaps() {
+        if (homeInlineMapboxMap) {
+          try {
+            homeInlineMapboxMap.remove();
+          } catch (eIb) {}
+          homeInlineMapboxMap = null;
+        }
+        if (homeInlineLeafletMap) {
+          try {
+            homeInlineLeafletMap.remove();
+          } catch (eIl) {}
+          homeInlineLeafletMap = null;
+        }
+      }
+
+      function setInlinePreviewMsg(text, isErr) {
+        var m = el('atlas-home-basemap-inline-preview-msg');
+        if (!m) return;
+        m.textContent = text || '';
+        m.classList.toggle('atlas-home__basemap-inline-preview-msg--err', !!isErr);
+      }
+
+      function isLikelyRasterTileUrl(u) {
+        var s = String(u || '').trim();
+        if (!/^https:\/\//i.test(s)) return false;
+        return /\{[zyx]\}/i.test(s) || /\/tile\//i.test(s);
+      }
+
+      /**
+       * Bundled Mapbox on Home is GL JS 2.x. `mapbox://styles/mapbox/standard` (and future v3-only styles)
+       * require GL 3+ — the map initializes but stays a blank grey panel with controls only.
+       */
+      function isMapboxStyleRequiringGlV3(styleUrl) {
+        var s = String(styleUrl || '').trim().toLowerCase();
+        return s.indexOf('mapbox://styles/mapbox/standard') === 0;
+      }
+
+      function explainMapboxStandardPreviewUnavailable() {
+        return (
+          '“Mapbox Standard” needs Mapbox GL JS v3+. This page uses GL 2.15 (shared with the main map). ' +
+          'Use Streets, Light, Dark, or another v12/v11 style for live preview here.'
+        );
+      }
+
+      /** Match MapCore.getEsriTileLayerExtraOptions so catalog tiles behave like the main map. */
+      function getHomeEsriLeafletTileOptions() {
+        var map = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
+        var eb = (map && map.esriBasemap) || {};
+        var z = Number(eb.maxZoom);
+        var o = {
+          maxZoom: Number.isFinite(z) ? Math.max(2, Math.min(23, z)) : 19
+        };
+        if (Array.isArray(eb.subdomains) && eb.subdomains.length) {
+          o.subdomains = eb.subdomains.map(String).join('');
+        }
+        return o;
+      }
+
+      function appendLeafletMountInside(outer) {
+        if (!outer) return null;
+        outer.innerHTML = '';
+        var mount = document.createElement('div');
+        mount.className = 'atlas-home-leaflet-mount';
+        mount.style.width = '100%';
+        mount.style.height = '100%';
+        mount.style.minHeight = '260px';
+        outer.appendChild(mount);
+        return mount;
+      }
+
+      function flushHomeLeafletPending() {
+        if (!(window.L && typeof L.map === 'function')) return;
+        var batch = homeLeafletPendingCbs.splice(0);
+        for (var i = 0; i < batch.length; i++) {
+          try {
+            batch[i]();
+          } catch (eFl) {}
+        }
+      }
+
+      function ensureLeafletForHome(cb) {
+        homeLeafletPendingCbs.push(cb);
+        if (window.L && typeof L.map === 'function') {
+          setTimeout(flushHomeLeafletPending, 0);
+          return;
+        }
+        if (homeLeafletLoadState === 'loading') return;
+        var existing = document.querySelector('script[data-atlas-home-leaflet-js]');
+        if (existing) {
+          if (existing.getAttribute('data-atlas-home-leaflet-ready') === '1' && window.L && typeof L.map === 'function') {
+            homeLeafletLoadState = 'ready';
+            setTimeout(flushHomeLeafletPending, 0);
+            return;
+          }
+          homeLeafletLoadState = 'loading';
+          existing.addEventListener('load', function onAtlasHomeLeaflet() {
+            existing.removeEventListener('load', onAtlasHomeLeaflet);
+            existing.setAttribute('data-atlas-home-leaflet-ready', '1');
+            homeLeafletLoadState = 'ready';
+            flushHomeLeafletPending();
+          });
+          if (window.L && typeof L.map === 'function') {
+            existing.setAttribute('data-atlas-home-leaflet-ready', '1');
+            homeLeafletLoadState = 'ready';
+            flushHomeLeafletPending();
+          }
+          return;
+        }
+        homeLeafletLoadState = 'loading';
+        if (!document.querySelector('link[data-atlas-home-leaflet-css]')) {
+          var link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = '/src/libs/leaflet/leaflet.css';
+          link.setAttribute('data-atlas-home-leaflet-css', '1');
+          document.head.appendChild(link);
+        }
+        var s = document.createElement('script');
+        s.src = '/src/libs/leaflet/leaflet.js';
+        s.setAttribute('data-atlas-home-leaflet-js', '1');
+        s.onload = function () {
+          s.setAttribute('data-atlas-home-leaflet-ready', '1');
+          homeLeafletLoadState = 'ready';
+          flushHomeLeafletPending();
+        };
+        s.onerror = function () {
+          homeLeafletLoadState = 'idle';
+          homeLeafletPendingCbs.splice(0);
+          setInlinePreviewMsg('Could not load Leaflet for Esri preview.', true);
+        };
+        document.head.appendChild(s);
+      }
+
+      function refreshBasemapInlinePreview() {
+        var myEpoch = ++homeInlinePreviewEpoch;
+        var container = el('atlas-home-basemap-inline-preview-map');
+        var cap = el('atlas-home-basemap-inline-preview-caption');
+        if (!container) return;
+        destroyInlinePreviewMaps();
+        setInlinePreviewMsg('', false);
+        var eng = resolveHomeBasemapEngine();
+
+        if (eng === 'mapbox') {
+          var mbSel = el('atlas-home-mapbox-style-select');
+          var mbWrap = el('atlas-home-mapbox-styles-wrap');
+          if (!mbSel || (mbWrap && mbWrap.hidden)) {
+            if (cap) cap.textContent = '';
+            setInlinePreviewMsg('Mapbox presets are available after you choose the Mapbox engine and reload.', false);
+            return;
+          }
+          var styleUrl = resolveHomeMapboxDropdownToPreviewUrl(mbSel.value);
+          var opt = mbSel.options[mbSel.selectedIndex];
+          if (cap) cap.textContent = opt ? String(opt.textContent || '').trim() || 'Mapbox preset' : 'Mapbox preview';
+          if (!/^mapbox:\/\/styles\//.test(styleUrl)) {
+            setInlinePreviewMsg('Pick a Mapbox style from the dropdown.', true);
+            return;
+          }
+          if (isMapboxStyleRequiringGlV3(styleUrl)) {
+            setInlinePreviewMsg(explainMapboxStandardPreviewUnavailable(), true);
+            return;
+          }
+          ensureMapboxToken()
+            .then(function (token) {
+              if (myEpoch !== homeInlinePreviewEpoch) return;
+              if (!token) {
+                setInlinePreviewMsg('No Mapbox token. Set MAPBOX_TOKEN in .env for live preview.', true);
+                return;
+              }
+              loadMapboxScript(function () {
+                if (myEpoch !== homeInlinePreviewEpoch) return;
+                try {
+                  destroyInlinePreviewMaps();
+                  container.innerHTML = '';
+                  mapboxgl.accessToken = token;
+                  homeInlineMapboxMap = new mapboxgl.Map({
+                    container: container,
+                    style: styleUrl,
+                    center: [51.18, 25.32],
+                    zoom: 8
+                  });
+                  homeInlineMapboxMap.addControl(new mapboxgl.NavigationControl(), 'top-right');
+                  homeInlineMapboxMap.once('error', function (ev) {
+                    var msg = ev && ev.error && ev.error.message ? String(ev.error.message) : 'Style failed to load.';
+                    setInlinePreviewMsg(msg, true);
+                  });
+                  [150, 450, 900].forEach(function (ms) {
+                    setTimeout(function () {
+                      try {
+                        if (homeInlineMapboxMap) homeInlineMapboxMap.resize();
+                      } catch (eR) {}
+                    }, ms);
+                  });
+                  setInlinePreviewMsg('Pan and zoom. Save when you want this on the map and cards.', false);
+                } catch (eMb) {
+                  setInlinePreviewMsg((eMb && eMb.message) || 'Map error', true);
+                }
+              });
+            });
+          return;
+        }
+
+        if (eng === 'esri') {
+          var esSel = el('atlas-home-esri-style-select');
+          var esWrap = el('atlas-home-esri-styles-wrap');
+          var slot = getHomeEsriActiveSlotFromDom();
+          var tileUrl = '';
+          if (esSel && esSel.value && String(esSel.value).trim()) {
+            tileUrl = String(esSel.value).trim();
+          } else {
+            var U = window.TOUCH_esriBasemapCatalog;
+            if (U && typeof U.getResolvedEsriTileUrlForSlot === 'function') {
+              tileUrl = String(U.getResolvedEsriTileUrlForSlot(slot) || '').trim();
+            }
+          }
+          var slotLabel = slot === 'satellite' ? 'Satellite' : slot === 'dark' ? 'Dark' : slot === 'light' ? 'Light' : 'Custom';
+          var optEl = esSel && esSel.options[esSel.selectedIndex];
+          var layerName = optEl ? String(optEl.textContent || '').trim() : '';
+          if (cap) cap.textContent = layerName ? slotLabel + ' — ' + layerName : slotLabel + ' (Esri preview)';
+          if (esWrap && esWrap.hidden) {
+            setInlinePreviewMsg('Esri presets are available after you choose the Esri engine and reload.', false);
+            return;
+          }
+          if (!tileUrl || !isLikelyRasterTileUrl(tileUrl)) {
+            setInlinePreviewMsg('Choose a tiled layer from the catalog, or save slot defaults first.', true);
+            return;
+          }
+          ensureLeafletForHome(function () {
+            if (myEpoch !== homeInlinePreviewEpoch) return;
+            try {
+              destroyInlinePreviewMaps();
+              var mount = appendLeafletMountInside(container);
+              if (!mount) return;
+              homeInlineLeafletMap = L.map(mount, { zoomControl: true, attributionControl: true }).setView([25.32, 51.18], 8);
+              var esOpts = Object.assign({ attribution: '© Esri' }, getHomeEsriLeafletTileOptions());
+              var esLayer = L.tileLayer(tileUrl, esOpts);
+              var esTileErrOnce = false;
+              esLayer.on('tileerror', function () {
+                if (esTileErrOnce || myEpoch !== homeInlinePreviewEpoch) return;
+                esTileErrOnce = true;
+                setInlinePreviewMsg(
+                  'Some tiles failed to load (network, CORS, or zoom beyond the layer). Try zooming out or pick another catalog entry.',
+                  true
+                );
+              });
+              esLayer.addTo(homeInlineLeafletMap);
+              [120, 400, 900].forEach(function (ms) {
+                setTimeout(function () {
+                  try {
+                    if (homeInlineLeafletMap) homeInlineLeafletMap.invalidateSize();
+                  } catch (eInv) {}
+                }, ms);
+              });
+              setInlinePreviewMsg('Pan and zoom. Save to slot when you want this stored.', false);
+            } catch (eMap) {
+              setInlinePreviewMsg((eMap && eMap.message) || 'Map error', true);
+            }
+          });
+          return;
+        }
+
+        if (cap) cap.textContent = '';
+        setInlinePreviewMsg(
+          'Pick Mapbox or Esri above and reload to preview catalog styles here. Use a card’s Preview for a saved style.',
+          false
+        );
+      }
+
+      window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__ = refreshBasemapInlinePreview;
+
+      function setPreviewModalDescForMapbox() {
+        var descEl = el('atlas-home-basemap-preview-desc');
+        if (!descEl) return;
+        descEl.textContent =
+          'This URL is a Mapbox style. Interactive preview uses your server’s /api/mapbox-token.';
+      }
+
+      function setPreviewModalDescForRaster() {
+        var descEl = el('atlas-home-basemap-preview-desc');
+        if (!descEl) return;
+        descEl.textContent =
+          'This URL is a raster tile template (e.g. Esri / ArcGIS). Preview uses Leaflet here — no Mapbox token.';
       }
 
       function initPreviewMap(styleUrl) {
+        var modalEpoch = ++previewModalMapEpoch;
         var container = el('atlas-home-basemap-preview-map');
         if (!container) return;
         setPreviewMsg('', false);
-        if (!styleUrl) {
+        destroyPreviewMap();
+        var u = String(styleUrl || '').trim();
+        if (!u) {
           setPreviewMsg('No style URL for this entry.', true);
           return;
         }
-        ensureMapboxToken()
-          .then(function (token) {
-            if (!token) {
-              setPreviewMsg('No Mapbox token. Set MAPBOX_TOKEN in .env and restart the server.', true);
-              return;
-            }
-            loadMapboxScript(function () {
-              try {
-                destroyPreviewMap();
-                mapboxgl.accessToken = token;
-                previewMapInstance = new mapboxgl.Map({
-                  container: container,
-                  style: styleUrl,
-                  center: [51.18, 25.32],
-                  zoom: 8
-                });
-                previewMapInstance.addControl(new mapboxgl.NavigationControl(), 'top-right');
-                [200, 450].forEach(function (ms) {
-                  setTimeout(function () {
-                    try {
-                      if (previewMapInstance) previewMapInstance.resize();
-                    } catch (e2) {}
-                  }, ms);
-                });
-                setPreviewMsg('Ready.', false);
-              } catch (e) {
-                setPreviewMsg((e && e.message) || 'Map error', true);
+
+        if (/^mapbox:\/\/styles\//i.test(u)) {
+          setPreviewModalDescForMapbox();
+          if (isMapboxStyleRequiringGlV3(u)) {
+            setPreviewMsg(explainMapboxStandardPreviewUnavailable(), true);
+            return;
+          }
+          ensureMapboxToken()
+            .then(function (token) {
+              if (modalEpoch !== previewModalMapEpoch) return;
+              if (!token) {
+                setPreviewMsg('No Mapbox token. Set MAPBOX_TOKEN in .env and restart the server.', true);
+                return;
               }
+              loadMapboxScript(function () {
+                if (modalEpoch !== previewModalMapEpoch) return;
+                try {
+                  mapboxgl.accessToken = token;
+                  previewMapInstance = new mapboxgl.Map({
+                    container: container,
+                    style: u,
+                    center: [51.18, 25.32],
+                    zoom: 8
+                  });
+                  previewMapInstance.addControl(new mapboxgl.NavigationControl(), 'top-right');
+                  previewMapInstance.once('error', function (ev) {
+                    var msg = ev && ev.error && ev.error.message ? String(ev.error.message) : 'Style failed to load.';
+                    setPreviewMsg(msg, true);
+                  });
+                  [200, 450, 700].forEach(function (ms) {
+                    setTimeout(function () {
+                      try {
+                        if (previewMapInstance) previewMapInstance.resize();
+                      } catch (e2) {}
+                    }, ms);
+                  });
+                  setPreviewMsg('Ready.', false);
+                } catch (e) {
+                  setPreviewMsg((e && e.message) || 'Map error', true);
+                }
+              });
             });
+          return;
+        }
+
+        if (isLikelyRasterTileUrl(u)) {
+          setPreviewModalDescForRaster();
+          ensureLeafletForHome(function () {
+            if (modalEpoch !== previewModalMapEpoch) return;
+            try {
+              var mountLf = appendLeafletMountInside(container);
+              if (!mountLf) return;
+              previewLeafletMap = L.map(mountLf, { zoomControl: true, attributionControl: true }).setView(
+                [25.32, 51.18],
+                8
+              );
+              var prevEsOpts = Object.assign({ attribution: '© Tiles' }, getHomeEsriLeafletTileOptions());
+              var prevLayer = L.tileLayer(u, prevEsOpts);
+              var prevTileErrOnce = false;
+              prevLayer.on('tileerror', function () {
+                if (prevTileErrOnce || modalEpoch !== previewModalMapEpoch) return;
+                prevTileErrOnce = true;
+                setPreviewMsg(
+                  'Some tiles failed to load (network, CORS, or zoom beyond the layer). Try zooming out or another URL.',
+                  true
+                );
+              });
+              prevLayer.addTo(previewLeafletMap);
+              [200, 450, 700].forEach(function (ms) {
+                setTimeout(function () {
+                  try {
+                    if (previewLeafletMap) previewLeafletMap.invalidateSize();
+                  } catch (eInv) {}
+                }, ms);
+              });
+              setPreviewMsg('Ready.', false);
+            } catch (eLf) {
+              setPreviewMsg((eLf && eLf.message) || 'Map error', true);
+            }
           });
+          return;
+        }
+
+        setPreviewMsg(
+          'Unsupported for live preview. Use mapbox://styles/… or an https tile URL with {z}/{x}/{y} (or /tile/) placeholders.',
+          true
+        );
       }
 
       function openPreviewModal(id) {
@@ -921,6 +2150,7 @@
         if (titleEl) titleEl.textContent = it.name || 'Style preview';
         modal.hidden = false;
         modal.setAttribute('aria-hidden', 'false');
+        destroyInlinePreviewMaps();
         destroyPreviewMap();
         initPreviewMap(it.url);
       }
@@ -932,6 +2162,7 @@
           modal.hidden = true;
           modal.setAttribute('aria-hidden', 'true');
         }
+        refreshBasemapInlinePreview();
       }
 
       function wirePreviewModal() {
@@ -1067,10 +2298,25 @@
             var img = grid.querySelector('[data-basemap-thumb="' + it.id + '"]');
             if (!img) return;
             var su = staticThumbUrl(it.url, token);
-            if (su) img.src = su;
-            else img.src = placeholderThumb(it.name);
+            if (su) {
+              img.onerror = null;
+              img.src = su;
+              return;
+            }
+            var rt = rasterTileThumbUrl(it.url);
+            if (rt) {
+              img.onerror = function () {
+                img.onerror = null;
+                img.src = placeholderThumb(it.name);
+              };
+              img.src = rt;
+              return;
+            }
+            img.onerror = null;
+            img.src = placeholderThumb(it.name);
           });
         });
+        refreshBasemapInlinePreview();
       }
 
       function openEditModal(id) {
@@ -1160,6 +2406,12 @@
               closePreviewModal();
               return;
             }
+            var saveM = el('atlas-home-basemap-save-preset-modal');
+            if (saveM && !saveM.hidden) {
+              e.preventDefault();
+              closeSavePresetFromEngineModal();
+              return;
+            }
             var m = el('atlas-home-basemap-edit-modal');
             if (!m || m.hidden) return;
             e.preventDefault();
@@ -1235,12 +2487,24 @@
             setBasemapStatus('Keep at least one basemap style.', true);
             return;
           }
-          if (!window.confirm('Delete this basemap style?')) return;
-          state.items = state.items.filter(function (x) { return x.id !== id; });
-          if (state.selectedId === id) state.selectedId = state.items[0].id;
-          saveState();
-          renderCards();
-          setBasemapStatus('Deleted.', false);
+          Promise.resolve(
+            window.touchDialogs && typeof window.touchDialogs.confirm === 'function'
+              ? window.touchDialogs.confirm('Delete this basemap style?', 'Delete basemap', {
+                  okText: 'Delete',
+                  cancelText: 'Cancel'
+                })
+              : window.confirm('Delete this basemap style?')
+          ).then(function (ok) {
+            if (!ok) return;
+            state.items = state.items.filter(function (x) {
+              return x.id !== id;
+            });
+            if (state.selectedId === id) state.selectedId = state.items[0].id;
+            saveState();
+            renderCards();
+            setBasemapStatus('Deleted.', false);
+          });
+          return;
         }
       }
 
@@ -1251,7 +2515,13 @@
       if (!tabStories || !tabBasemap || !viewStories || !viewBasemap) return;
 
       state = loadState();
-      saveState();
+      persistLiveStylesDoc({ version: state.version, selectedId: state.selectedId, items: state.items });
+      Promise.resolve(refreshAuthFromServer())
+        .catch(function () {})
+        .then(function () {
+          bootstrapBasemapStateFromServer();
+        });
+      wireHomeBasemapEnginePanel();
 
       var grid = el('atlas-home-basemap-card-grid');
       if (grid) grid.addEventListener('click', onGridClick);
@@ -1260,7 +2530,7 @@
       if (btnNew) {
         btnNew.addEventListener('click', function () {
           var d = defaultsFromConfig();
-          var nu = d.light || 'mapbox://styles/mapbox/light-v11';
+          var nu = d.custom || 'mapbox://styles/mapbox/streets-v12';
           var item = {
             id: genId(),
             name: nextUniqueBasemapDisplayName('New basemap'),
@@ -1280,22 +2550,19 @@
       if (btnLoad) {
         btnLoad.addEventListener('click', function () {
           var d = defaultsFromConfig();
-          var mapPreset = {
-            preset_custom: d.custom || 'mapbox://styles/mapbox/dark-v11',
-            preset_satellite: d.satellite,
-            preset_dark: d.dark,
-            preset_light: d.light
-          };
+          var u = d.custom || 'mapbox://styles/mapbox/streets-v12';
           state.items.forEach(function (it) {
-            if (mapPreset[it.id] != null) it.url = mapPreset[it.id];
+            it.url = u;
+            it.modified = Date.now();
           });
           saveState();
           renderCards();
-          setBasemapStatus('Loaded URLs from config.js (saved in this browser).', false);
+          setBasemapStatus('Loaded URLs from config.js (save applies when server writes assets/basemap-styles/).', false);
         });
       }
 
       wireEditModal();
+      wireSavePresetFromEngineModal();
       wirePreviewModal();
       renderCards();
 
@@ -1311,6 +2578,14 @@
           history.replaceState(null, '', isStories ? '/pages/home.html' : '/pages/home.html#basemap');
         } catch (e) {}
         if (isStories) closePreviewModal();
+        else {
+          if (typeof window.__ATLAS_HOME_REFRESH_BASEMAP_ENGINE__ === 'function') {
+            window.__ATLAS_HOME_REFRESH_BASEMAP_ENGINE__();
+          }
+          if (typeof window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__ === 'function') {
+            window.__ATLAS_HOME_REFRESH_INLINE_PREVIEW__();
+          }
+        }
       }
 
       tabStories.addEventListener('click', function () {
@@ -1533,6 +2808,19 @@
           var raw = localStorage.getItem('touch_basemap_settings');
           if (raw) touchBasemapSettings = JSON.parse(raw) || {};
         } catch (e) {}
+        try {
+          var bmC = touchBasemapSettings.basemap;
+          var MCC = window.MapCore;
+          if (bmC && typeof bmC === 'object' && MCC && typeof MCC.syncBasemapCanonicalFields === 'function') {
+            MCC.syncBasemapCanonicalFields(bmC);
+          }
+          if (bmC && typeof bmC === 'object' && MCC && typeof MCC.normalizeBasemapProvider === 'function') {
+            var engC = MCC.normalizeBasemapProvider(
+              (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.basemapProvider) || 'leaflet'
+            );
+            bmC.basemapProvider = MCC.normalizeBasemapProvider(bmC.basemapProvider || engC);
+          }
+        } catch (eC) {}
         var extendedLocalStorage = {};
         var extKeys = [
           'touch_preset_fly_duration_sec',
@@ -1605,7 +2893,11 @@
           var customStyleUrl =
             base === 'basemap' && selItem && selItem.url ? String(selItem.url).trim() : '';
           if (P && typeof P.applyApiBasemapToTouchBasemapSettings === 'function') {
-            P.applyApiBasemapToTouchBasemapSettings(base, customStyleUrl || null);
+            P.applyApiBasemapToTouchBasemapSettings(
+              base,
+              customStyleUrl || null,
+              selItem && selItem.name ? String(selItem.name) : ''
+            );
           }
           var id = newStoryId();
           submitBtn.disabled = true;
@@ -1621,7 +2913,8 @@
               return null;
             }),
             basemapEnvelope: captureBasemapEnvelopeForNewStory(),
-            payload: { defaultBasemap: base }
+            defaultBasemap: base,
+            payload: {}
           });
           fetch('/api/story-bundles', { credentials: 'same-origin', cache: 'no-store' })
             .then(parseResponseJson)
@@ -2038,8 +3331,9 @@
               });
             })
             .then(function (x) {
-              if (x.ok && x.j && x.j.payload && typeof x.j.payload === 'object' && x.j.payload.defaultBasemap) {
-                apiHint = String(x.j.payload.defaultBasemap);
+              if (x.ok && x.j && typeof x.j === 'object') {
+                var dbm = x.j.defaultBasemap != null ? x.j.defaultBasemap : x.j.payload && x.j.payload.defaultBasemap;
+                if (dbm != null && String(dbm).trim() !== '') apiHint = String(dbm).trim();
               }
               setDupOpen(true);
               renderDupBasemapTiles(true, apiHint);
@@ -2102,7 +3396,11 @@
             var customUrlDup =
               base === 'basemap' && selDup && selDup.url ? String(selDup.url).trim() : '';
             if (Pdup && typeof Pdup.applyApiBasemapToTouchBasemapSettings === 'function') {
-              Pdup.applyApiBasemapToTouchBasemapSettings(base, customUrlDup || null);
+              Pdup.applyApiBasemapToTouchBasemapSettings(
+                base,
+                customUrlDup || null,
+                selDup && selDup.name ? String(selDup.name) : ''
+              );
             }
             var sid = dupPending.storyId;
             var dupBtn = dupPending.dupBtn;
@@ -2192,10 +3490,6 @@
           var on = sid === id;
           card.classList.toggle('atlas-home__card--selected', on);
           card.setAttribute('aria-selected', on ? 'true' : 'false');
-          var ready = card.querySelector('[data-atlas-ready-present]');
-          var fake = card.querySelector('[data-atlas-fake-present]');
-          if (ready) ready.hidden = !on;
-          if (fake) fake.hidden = on;
         });
         try {
           sessionStorage.setItem(STORAGE_KEY, id);
@@ -2279,8 +3573,7 @@
             '<p class="atlas-home__card-meta"></p>' +
             '<div class="atlas-home__card-cta">' +
             '<div class="atlas-home__card-present-row">' +
-            '<a class="atlas-home__btn-present atlas-home__btn-present--ready" href="/basemap.html" data-atlas-ready-present>Ready to Present</a>' +
-            '<div class="atlas-home__btn-present atlas-home__btn-present--disabled" data-atlas-fake-present hidden role="presentation">Present Story</div>' +
+            '<a class="atlas-home__btn-present atlas-home__btn-present--ready" href="/basemap.html" data-atlas-story-present title="Open this story on the live map (presentation mode)">Present story</a>' +
             '</div>' +
             '<div class="atlas-home__card-actions">' +
             '<a class="atlas-home__card-action" href="#">' +
@@ -2310,14 +3603,14 @@
           delB.setAttribute('data-story-id', sid);
           delB.setAttribute('data-story-label', title);
           var editA = article.querySelector('.atlas-home__card-action');
-          var readyA = article.querySelector('[data-atlas-ready-present]');
+          var presentA = article.querySelector('[data-atlas-story-present]');
           if (editA) {
             editA.href =
               '/pages/basemap.html?layout=scene-edit&scene=1&sceneTab=storymanager&storyId=' +
               encodeURIComponent(sid);
           }
-          if (readyA) {
-            readyA.href =
+          if (presentA) {
+            presentA.href =
               '/basemap.html?storyId=' + encodeURIComponent(sid) + '&present=1';
           }
           grid.appendChild(article);
@@ -2365,7 +3658,7 @@
         var card = e.target.closest('.atlas-home__card[data-story-id]');
         if (!card || !grid.contains(card)) return;
         if (e.target.closest('.atlas-home__card-actions')) return;
-        if (e.target.closest('a[data-atlas-ready-present]')) return;
+        if (e.target.closest('a[data-atlas-story-present]')) return;
         applySelection(card.getAttribute('data-story-id'));
       });
 

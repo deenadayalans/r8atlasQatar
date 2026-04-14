@@ -163,7 +163,9 @@
             // update the offset so we can correct for it later when we zoom
             this._offset = this._map.containerPointToLayerPoint([0, 0]);
 
-            if (this._zooming) {
+            // Leaflet `zoomAnimation: false` (this app): zoomanim never runs but zoomstart/zoom still set
+            // _zooming — skipping every _update here leaves the GL canvas blank after +/- or setZoom.
+            if (this._zooming && this._map.options.zoomAnimation) {
                 return;
             }
 

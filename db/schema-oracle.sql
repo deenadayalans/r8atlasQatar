@@ -8,6 +8,8 @@ CREATE TABLE users (
   email VARCHAR2(4000) NOT NULL,
   password_hash VARCHAR2(4000) NOT NULL,
   display_name VARCHAR2(4000),
+  auth_provider VARCHAR2(16) DEFAULT 'password' NOT NULL,
+  entra_oid VARCHAR2(128),
   role VARCHAR2(32) DEFAULT 'user' NOT NULL,
   totp_enabled NUMBER(1) DEFAULT 0 NOT NULL,
   totp_setup_done NUMBER(1) DEFAULT 0 NOT NULL,
@@ -25,6 +27,10 @@ CREATE TABLE users (
 );
 
 CREATE UNIQUE INDEX users_email_lower ON users (LOWER(email));
+
+ALTER TABLE users ADD (auth_provider VARCHAR2(16) DEFAULT 'password' NOT NULL);
+ALTER TABLE users ADD (entra_oid VARCHAR2(128));
+CREATE UNIQUE INDEX users_entra_oid_uk ON users (entra_oid);
 
 CREATE TABLE sessions (
   id VARCHAR2(36) NOT NULL,
@@ -136,3 +142,45 @@ CREATE TABLE user_basemap_templates (
 );
 
 CREATE INDEX idx_user_basemap_templates_user_updated ON user_basemap_templates (user_id, updated_at DESC);
+
+CREATE TABLE user_home_basemap_styles (
+  user_id VARCHAR2(36) NOT NULL,
+  id VARCHAR2(128) NOT NULL,
+  name VARCHAR2(400) NOT NULL,
+  url VARCHAR2(4000) NOT NULL,
+  hidden NUMBER(1) DEFAULT 0 NOT NULL,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  CONSTRAINT uhbms_pk PRIMARY KEY (user_id, id),
+  CONSTRAINT uhbms_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+  CONSTRAINT uhbms_hidden_ck CHECK (hidden IN (0, 1))
+);
+
+CREATE INDEX idx_user_home_basemap_styles_user_updated ON user_home_basemap_styles (user_id, updated_at DESC);
+
+ALTER TABLE users ADD (home_basemap_selected_id VARCHAR2(128));
+ALTER TABLE users ADD (home_basemap_styles JSON);
+
+-- Project-wide basemap catalog (parity with assets/basemap-styles/ file mode).
+CREATE TABLE project_basemap_catalog (
+  id NUMBER DEFAULT 1 NOT NULL,
+  version NUMBER(10) DEFAULT 1 NOT NULL,
+  selected_id VARCHAR2(128),
+  order_json VARCHAR2(4000) NOT NULL,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  CONSTRAINT pbc_pk PRIMARY KEY (id),
+  CONSTRAINT pbc_singleton_ck CHECK (id = 1)
+);
+
+CREATE TABLE project_basemap_style (
+  id VARCHAR2(128) NOT NULL,
+  name VARCHAR2(400) NOT NULL,
+  url VARCHAR2(4000) NOT NULL,
+  basemap_provider VARCHAR2(32),
+  hidden NUMBER(1) DEFAULT 0 NOT NULL,
+  sort_order NUMBER(10) DEFAULT 0 NOT NULL,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  CONSTRAINT pbs_pk PRIMARY KEY (id),
+  CONSTRAINT pbs_hidden_ck CHECK (hidden IN (0, 1))
+);
+
+CREATE INDEX idx_project_basemap_style_order ON project_basemap_style (sort_order, id);

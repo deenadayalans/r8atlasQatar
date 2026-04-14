@@ -2083,9 +2083,16 @@ const StoryManager = (() => {
     const styleDefaults = isText ? _textLabelDefaults : _markerLabelDefaults;
     let storyIdForDraft = _activeId;
     try {
-      if (storyIdForDraft == null || String(storyIdForDraft).trim() === '') {
-        const ctx = window.__touchStorySceneEdit;
-        const sc = ctx && ctx.sceneId != null ? String(ctx.sceneId).trim() : '';
+      const ctx = window.__touchStorySceneEdit;
+      const sc = ctx && ctx.sceneId != null ? String(ctx.sceneId).trim() : '';
+      const st = ctx && ctx.storyId != null ? String(ctx.storyId).trim() : '';
+      const activeStory = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
+      const cur = storyIdForDraft != null ? String(storyIdForDraft).trim() : '';
+      // If the map "active" id is the story/broadcast id, tag drafts with the scene UUID from Scene
+      // Maker so save (tid = scene id) does not drop them.
+      if (sc && activeStory && st === activeStory && (!cur || cur === activeStory)) {
+        storyIdForDraft = sc;
+      } else if (storyIdForDraft == null || String(storyIdForDraft).trim() === '') {
         if (sc) storyIdForDraft = sc;
       }
     } catch (_) {}
@@ -2483,12 +2490,11 @@ const StoryManager = (() => {
     };
   }
 
-  /** Standalone preset (no active story): legacy per-scene `showLiveToolbarMarkers` or non-empty `liveToolbarMarkers`. */
+  /** Standalone preset (no active story): honor explicit `showLiveToolbarMarkers`; otherwise default on. */
   function _coerceShowLiveToolbarMarkersFromScenePayload(story) {
-    if (!story || typeof story !== 'object') return false;
+    if (!story || typeof story !== 'object') return true;
     if (typeof story.showLiveToolbarMarkers === 'boolean') return story.showLiveToolbarMarkers;
-    const arr = story.liveToolbarMarkers;
-    return Array.isArray(arr) && arr.length > 0;
+    return true;
   }
 
   /** Story-level flag applies only when this scene is the one selected in Story Manager (not e.g. a P-slot preset while a story id lingers in memory). */
@@ -2505,7 +2511,14 @@ const StoryManager = (() => {
   function _effectiveLiveToolbarVisible(appliedStory) {
     const sceneId = appliedStory && appliedStory.id != null ? String(appliedStory.id).trim() : '';
     if (_useStoryLevelLiveToolbarFlagForScene(sceneId)) {
-      return window.__touchStoryShowLiveToolbarMarkers === true;
+      // Prefer explicit per-scene flag (saved with scene JSON since buildStoryPayload includes it).
+      if (typeof appliedStory.showLiveToolbarMarkers === 'boolean') {
+        return appliedStory.showLiveToolbarMarkers;
+      }
+      // Legacy scenes: only `liveToolbarMarkers` was saved; bundle-level hide made restore skip entirely.
+      const rows = Array.isArray(appliedStory.liveToolbarMarkers) ? appliedStory.liveToolbarMarkers : [];
+      if (rows.length > 0) return true;
+      return window.__touchStoryShowLiveToolbarMarkers !== false;
     }
     return _coerceShowLiveToolbarMarkersFromScenePayload(appliedStory);
   }
@@ -2573,11 +2586,8 @@ const StoryManager = (() => {
       cb.checked = false;
       return;
     }
-    if (_useStoryLevelLiveToolbarFlagForScene(_activeId)) {
-      cb.checked = (window.__touchStoryShowLiveToolbarMarkers === true);
-    } else {
-      cb.checked = !!_showLiveToolbarMarkersEffective;
-    }
+    // Reflect effective visibility (per-scene JSON + legacy rows), not only the story bundle cache.
+    cb.checked = !!_showLiveToolbarMarkersEffective;
   }
 
   /** Toolbar “live” markers (pin / radar / flag / …) — distinct from Scene Maker `story.markers`. */
@@ -2615,13 +2625,46 @@ const StoryManager = (() => {
       const key = k + '\t' + lat + '\t' + lng;
       if (seen.has(key)) return;
       seen.add(key);
-      out.push({ kind: k, lat, lng });
+      const row = { kind: k, lat, lng };
+      try {
+        const norm =
+          window.MarkerSystem && typeof window.MarkerSystem._normalizeIconColor === 'function'
+            ? window.MarkerSystem._normalizeIconColor(d._touchLiveMarkerIconColor)
+            : null;
+        if (norm) row.iconColor = norm;
+      } catch (_) {}
+      out.push(row);
     });
     return out;
   }
 
   function _captureLiveToolbarMarkersForSave() {
     return _captureLiveToolbarMarkersSnapshot();
+  }
+
+  /**
+   * Scene panel basemap row reflects user intent while Mapbox GL style is still loading
+   * (`deferCurrentBase` keeps `countryHighlight._currentBase` stale until `style.load`).
+   */
+  function _scenePanelActiveBasemapKey() {
+    try {
+      const btn = document.querySelector('#scene-basemap-row .scene-base-btn--active');
+      const b = btn && btn.getAttribute('data-base');
+      if (b === 'satellite' || b === 'dark' || b === 'light' || b === 'basemap') return b;
+    } catch (_) {}
+    return null;
+  }
+
+  function _basemapUiKeyForStoryPayload(ch) {
+    const fromScene = _scenePanelActiveBasemapKey();
+    if (fromScene) return fromScene;
+    const raw = ch && (typeof ch._currentBase === 'function' ? ch._currentBase() : ch._currentBase);
+    const toUi = { mb_basemap: 'basemap', mb_satellite: 'satellite', mb_dark: 'dark', mb_light: 'light' };
+    return toUi[raw] || 'basemap';
+  }
+
+  function _basemapStoryFieldFromUiKey(uiKey) {
+    return uiKey === 'basemap' ? 'custom' : uiKey;
   }
 
   function _normalizeLiveToolbarRowsForSave(raw) {
@@ -2633,7 +2676,15 @@ const StoryManager = (() => {
         const lat = Number(x.lat);
         const lng = Number(x.lng);
         if (!kind || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-        return { kind, lat, lng };
+        let iconColor = null;
+        try {
+          if (window.MarkerSystem && typeof window.MarkerSystem._normalizeIconColor === 'function') {
+            iconColor = window.MarkerSystem._normalizeIconColor(x.iconColor);
+          }
+        } catch (_) {}
+        const row = { kind, lat, lng };
+        if (iconColor) row.iconColor = iconColor;
+        return row;
       })
       .filter(Boolean);
   }
@@ -2737,7 +2788,11 @@ const StoryManager = (() => {
         const lng = Number(row.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
         try {
-          const m = placeFn(kind, L.latLng(lat, lng), { fromSceneToolbarRestore: true });
+          const restoreOpts = { fromSceneToolbarRestore: true };
+          if (row && Object.prototype.hasOwnProperty.call(row, 'iconColor')) {
+            restoreOpts.iconColor = row.iconColor;
+          }
+          const m = placeFn(kind, L.latLng(lat, lng), restoreOpts);
           if (m) placed.push(m);
         } catch (_) {}
       });
@@ -2804,13 +2859,21 @@ const StoryManager = (() => {
     const sourceStoryId = hasExistingId ? id : (_activeId || id);
     const priorSnapshot = _storyCache.get(id);
     const showLiveCb = document.getElementById('scene-show-live-toolbar-markers-cb');
+    const activeStorySid = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
+    const prior = priorSnapshot || {};
     let showLiveToolbarMarkers;
     if (_useStoryLevelLiveToolbarFlagForScene(id)) {
-      showLiveToolbarMarkers = (window.__touchStoryShowLiveToolbarMarkers === true);
+      showLiveToolbarMarkers = window.__touchStoryShowLiveToolbarMarkers !== false;
+    } else if (showLiveCb && !showLiveCb.disabled) {
+      showLiveToolbarMarkers = !!showLiveCb.checked;
+    } else if (typeof prior.showLiveToolbarMarkers === 'boolean') {
+      showLiveToolbarMarkers = prior.showLiveToolbarMarkers;
+    } else if (activeStorySid) {
+      // New scene ids often do not match __touchStorySceneEdit.sceneId yet, so the story-level branch above
+      // does not run; still inherit bundle/story preference (default on) instead of false from an empty cache.
+      showLiveToolbarMarkers = window.__touchStoryShowLiveToolbarMarkers !== false;
     } else {
-      showLiveToolbarMarkers = (showLiveCb && !showLiveCb.disabled)
-        ? !!showLiveCb.checked
-        : _coerceShowLiveToolbarMarkersFromScenePayload(priorSnapshot || {});
+      showLiveToolbarMarkers = _coerceShowLiveToolbarMarkersFromScenePayload(prior);
     }
     const fromMapNorm = _normalizeLiveToolbarRowsForSave(_captureLiveToolbarMarkersSnapshot());
     const priorNorm = _normalizeLiveToolbarRowsForSave(priorSnapshot && priorSnapshot.liveToolbarMarkers);
@@ -2889,10 +2952,8 @@ const StoryManager = (() => {
     const landOpacityEl = document.getElementById('news-land-opacity');
     const waterOpacityPct = waterOpacityEl ? parseInt(waterOpacityEl.value, 10) : 0;
     const landOpacityPct = landOpacityEl ? parseInt(landOpacityEl.value, 10) : 0;
-    const currentBase = ch && (ch._currentBase || (typeof ch._currentBase === 'function' ? ch._currentBase() : null));
-    const toUiBase = { mb_basemap: 'basemap', mb_satellite: 'satellite', mb_dark: 'dark', mb_light: 'light' };
-    const uiBase = toUiBase[currentBase] || 'basemap';
-    const fixedBasemap = uiBase === 'basemap' ? 'custom' : uiBase;
+    const uiBase = _basemapUiKeyForStoryPayload(ch);
+    const fixedBasemap = _basemapStoryFieldFromUiKey(uiBase);
     let story;
     try {
       const round1FillLabel = (n) => Math.round(Number(n) * 10) / 10;
@@ -2988,6 +3049,7 @@ const StoryManager = (() => {
         const tidTrim = tid.trim();
         const activeStr = String(_activeId || '');
         const ctxScid = String((window.__touchStorySceneEdit && window.__touchStorySceneEdit.sceneId) || '').trim();
+        const activeStoryTrim = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
         const fromLayer = _getStoryMarkerLayers();
         const layerMarkers = fromLayer
           .filter(l => l._storyMarkerData)
@@ -2995,6 +3057,17 @@ const StoryManager = (() => {
         const draftList = _draftMarkers.filter(m => {
           const sid = (m.storyId != null && m.storyId !== '') ? String(m.storyId) : '';
           if (sid && sid === tid) return true;
+          // Older sessions: drafts were tagged with the broadcast/story id instead of the scene UUID.
+          if (
+            tidTrim &&
+            ctxScid &&
+            tidTrim === ctxScid &&
+            sid &&
+            activeStoryTrim &&
+            sid === activeStoryTrim
+          ) {
+            return true;
+          }
           // Scene Maker: include drafts for the scene being saved even if storyId was not set yet.
           if (tidTrim && ctxScid && tidTrim === ctxScid && (!sid || sid === ctxScid)) return true;
           // Orphan drafts (no scene when placed): attach to the preset file being written now.
@@ -3013,6 +3086,7 @@ const StoryManager = (() => {
         });
         return merged;
       })(),
+      showLiveToolbarMarkers: !!showLiveToolbarMarkers,
       liveToolbarMarkers: liveToolbarRowsForSave,
       terrain: terrainForSave
     };
@@ -3066,10 +3140,8 @@ const StoryManager = (() => {
     const ch = _ch || window.countryHighlight;
     const mc = window.mapCore || (window.app && window.app.mapCore);
     if (map && ch) {
-      const currentBase = ch._currentBase || (typeof ch._currentBase === 'function' ? ch._currentBase() : null);
-      const toUiBase = { mb_basemap: 'basemap', mb_satellite: 'satellite', mb_dark: 'dark', mb_light: 'light' };
-      const uiFromMap = toUiBase[currentBase] || 'basemap';
-      fixedBasemap = uiFromMap === 'basemap' ? 'custom' : uiFromMap;
+      const uiFromMap = _basemapUiKeyForStoryPayload(ch);
+      fixedBasemap = _basemapStoryFieldFromUiKey(uiFromMap);
       const grayAmountEl = document.getElementById('news-grayscale-amount');
       if (grayAmountEl) {
         const g = parseInt(grayAmountEl.value, 10);
@@ -3128,6 +3200,7 @@ const StoryManager = (() => {
       markerStyle: getMarkerLabelDefaults(),
       labelStyle: getTextLabelDefaults(),
       markers: [],
+      showLiveToolbarMarkers: true,
       liveToolbarMarkers: []
       // Omit `terrain` so Mapbox DEM follows TOUCH_CONFIG.map.mapboxTerrain (see map-core _syncMapboxTerrainFromConfig).
     };
@@ -3379,12 +3452,13 @@ const StoryManager = (() => {
       .map((x) => ({
         kind: String((x && x.kind) || ''),
         lat: x && x.lat,
-        lng: x && x.lng
+        lng: x && x.lng,
+        iconColor: x && x.iconColor != null ? String(x.iconColor) : ''
       }))
       .filter((x) => x.kind && Number.isFinite(Number(x.lat)) && Number.isFinite(Number(x.lng)))
       .sort((a, b) => {
-        const ka = a.kind + '\t' + a.lat + '\t' + a.lng;
-        const kb = b.kind + '\t' + b.lat + '\t' + b.lng;
+        const ka = a.kind + '\t' + a.lat + '\t' + a.lng + '\t' + (a.iconColor || '');
+        const kb = b.kind + '\t' + b.lat + '\t' + b.lng + '\t' + (b.iconColor || '');
         return ka.localeCompare(kb);
       });
     return JSON.stringify(rows);
@@ -3713,6 +3787,13 @@ const StoryManager = (() => {
     } catch (_) { /* ignore */ }
     _normalizeStoryMarkerIds(story);
     _showLiveToolbarMarkersEffective = _effectiveLiveToolbarVisible(story);
+    // Keep story-level session flag aligned with what we actually applied (per-scene JSON vs legacy rows).
+    try {
+      const sid = story && story.id != null ? String(story.id).trim() : '';
+      if (sid && _useStoryLevelLiveToolbarFlagForScene(sid)) {
+        window.__touchStoryShowLiveToolbarMarkers = !!_showLiveToolbarMarkersEffective;
+      }
+    } catch (_) {}
 
     // ON AIR: disable dragging on any existing applied markers immediately so they cannot be moved during load
     if (_isOnAir()) setAppliedMarkersDraggable(false);
@@ -3750,12 +3831,7 @@ const StoryManager = (() => {
 
     const keepCurrentBasemap = !!storyOpts.keepCurrentBasemap;
     const skipPresetLabels = !!storyOpts.skipPresetLabels;
-    const cfgBase = (((window.TOUCH_CONFIG || {}).map || {}).defaultBasemap || 'basemap').toLowerCase();
-    let storyBase = (story.basemap && String(story.basemap).toLowerCase()) || cfgBase;
-    if (storyBase === 'custom') storyBase = 'basemap';
-    const fixedBasemap = (storyBase === 'satellite' || storyBase === 'basemap' || storyBase === 'dark' || storyBase === 'light')
-      ? storyBase
-      : 'basemap';
+    const fixedBasemap = 'basemap';
     const currentBase = _ch && (typeof _ch._currentBase === 'function' ? _ch._currentBase() : _ch._currentBase);
     const toInternal = { basemap: 'mb_basemap', satellite: 'mb_satellite', dark: 'mb_dark', light: 'mb_light' };
     const toUi = { mb_basemap: 'basemap', mb_satellite: 'satellite', mb_dark: 'dark', mb_light: 'light' };
@@ -3793,6 +3869,13 @@ const StoryManager = (() => {
         localStorage.setItem(KEY, JSON.stringify({ ...base, basemap: { ...prevBm, type: targetBasemap } }));
         localStorage.setItem('touch_default_basemap', targetBasemap);
       } catch (_) {}
+      // Scene panel BASEMAP row + chrome follow story intent (switchBasemap may defer _currentBase until Mapbox style loads).
+      try {
+        const appRef = window._appInstance || window.app;
+        if (appRef && typeof appRef._syncSceneBasemapRowFromType === 'function') {
+          appRef._syncSceneBasemapRowFromType(targetBasemap);
+        }
+      } catch (_) {}
     }
 
     // ── 1b. News/grayscale style (preset can request grayscale or normal) ────
@@ -3808,7 +3891,7 @@ const StoryManager = (() => {
       const landOpacityEl = document.getElementById('news-land-opacity');
       const landOpacityValEl = document.getElementById('news-land-opacity-val');
       const mc = window.mapCore || (window.app && window.app.mapCore);
-      const grayAllowed = targetBasemap === 'satellite';
+      const grayAllowed = true;
       const effectiveNewsStyle = grayAllowed ? !!story.newsStyle : false;
       if (mapEl) {
         if (effectiveNewsStyle) mapEl.classList.add('map-style-news'); else mapEl.classList.remove('map-style-news');

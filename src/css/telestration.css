@@ -91,6 +91,18 @@ path.leaflet-interactive {
   transition: all 0.2s ease-out;
 }
 
+/* Live Data toolbar markers use mask-image + background-color; parent filter breaks compositing */
+#map .leaflet-marker-pane .leaflet-marker-icon.touch-toolbar-placement-marker,
+#map .leaflet-marker-pane .leaflet-marker-icon.touch-toolbar-svg-marker {
+  filter: none !important;
+  backface-visibility: visible !important;
+}
+#map .leaflet-marker-pane .leaflet-marker-icon.touch-toolbar-placement-marker.leaflet-drag-target,
+#map .leaflet-marker-pane .leaflet-marker-icon.touch-toolbar-svg-marker.leaflet-drag-target {
+  filter: none !important;
+  backface-visibility: visible !important;
+}
+
 /* Path animation markers (L.divIcon className includes animated-marker) */
 .animated-marker {
   pointer-events: auto;

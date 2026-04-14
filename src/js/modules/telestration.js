@@ -138,6 +138,7 @@ class TelestrationTools {
     /* Zoom / undo / clear slots — wired in app.js, not placement. */
     if (t === 'map-svg-01' || t === 'map-svg-22' || t === 'map-svg-11' || t === 'map-svg-12') return false;
     if (t.startsWith('map-svg-')) return true;
+    if (t.startsWith('tp-')) return true;
     if (t.startsWith('marker-') || t.startsWith('anim-')) return true;
     return ['pin', 'radar', 'radar_green', 'radar_red', 'explosion', 'flag', 'soldier'].includes(t);
   }
@@ -146,6 +147,7 @@ class TelestrationTools {
     if (!t || typeof t !== 'string') return null;
     if (t === 'navigate') return 'tool-navigate';
     if (/^map-svg-\d{2}$/.test(t)) return t;
+    if (t.startsWith('tp-')) return t;
     if (t.startsWith('marker-') || t.startsWith('tool-') || t.startsWith('anim-')) return t;
     const markerShort = ['pin', 'radar', 'explosion', 'flag', 'soldier'];
     if (markerShort.includes(t)) return `marker-${t}`;
@@ -193,6 +195,10 @@ class TelestrationTools {
       return;
     }
     if (ct === 'radar_green' || ct === 'radar_red') {
+      ms.placeMarker(ct, latlng, opts);
+      return;
+    }
+    if (typeof ct === 'string' && ct.startsWith('tp-')) {
       ms.placeMarker(ct, latlng, opts);
       return;
     }
@@ -337,6 +343,7 @@ class TelestrationTools {
     if (window.app && typeof window.app.syncTelestrationMirrorActiveState === 'function') {
       const skipTeleMirror =
         normalized.startsWith('map-svg-') ||
+        normalized.startsWith('tp-') ||
         normalized.startsWith('marker-') ||
         normalized.startsWith('anim-') ||
         ['pin', 'radar', 'radar_green', 'radar_red', 'explosion', 'flag', 'soldier'].includes(normalized);

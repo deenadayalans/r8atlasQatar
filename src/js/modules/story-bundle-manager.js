@@ -97,10 +97,29 @@
   }
 
   function _captureBasemapEnvelope() {
+    try {
+      const app = window._appInstance || window.app;
+      if (app && typeof app._saveBasemapSettings === 'function') {
+        app._saveBasemapSettings();
+      }
+    } catch (_) {}
     let touchBasemapSettings = {};
     try {
       const raw = localStorage.getItem('touch_basemap_settings');
       if (raw) touchBasemapSettings = JSON.parse(raw) || {};
+    } catch (_) {}
+    try {
+      const bm = touchBasemapSettings.basemap;
+      const MC = window.MapCore;
+      if (bm && typeof bm === 'object' && MC && typeof MC.syncBasemapCanonicalFields === 'function') {
+        MC.syncBasemapCanonicalFields(bm);
+      }
+      if (bm && typeof bm === 'object' && MC && typeof MC.normalizeBasemapProvider === 'function') {
+        const eng = MC.normalizeBasemapProvider(
+          (window.TOUCH_CONFIG && window.TOUCH_CONFIG.map && window.TOUCH_CONFIG.map.basemapProvider) || 'leaflet'
+        );
+        bm.basemapProvider = MC.normalizeBasemapProvider(bm.basemapProvider || eng);
+      }
     } catch (_) {}
     const extendedLocalStorage = {};
     EXTENDED_LS_KEYS.forEach((k) => {
@@ -116,7 +135,25 @@
     if (!env || typeof env !== 'object') return;
     try {
       if (env.touchBasemapSettings && typeof env.touchBasemapSettings === 'object') {
+        const bm0 = env.touchBasemapSettings.basemap;
+        if (bm0 && typeof bm0 === 'object' && window.MapCore && typeof window.MapCore.syncBasemapCanonicalFields === 'function') {
+          window.MapCore.syncBasemapCanonicalFields(bm0);
+        }
         localStorage.setItem('touch_basemap_settings', JSON.stringify(env.touchBasemapSettings));
+        const bm = env.touchBasemapSettings.basemap;
+        if (
+          window.TOUCH_CONFIG &&
+          window.TOUCH_CONFIG.map &&
+          bm &&
+          typeof bm === 'object' &&
+          bm.basemapProvider != null &&
+          String(bm.basemapProvider).trim() !== ''
+        ) {
+          const MC = window.MapCore;
+          if (MC && typeof MC.normalizeBasemapProvider === 'function') {
+            window.TOUCH_CONFIG.map.basemapProvider = MC.normalizeBasemapProvider(String(bm.basemapProvider).trim());
+          }
+        }
       }
     } catch (_) {}
     if (env.extendedLocalStorage && typeof env.extendedLocalStorage === 'object') {
@@ -136,7 +173,27 @@
   }
 
   function _applyStoryPayload(payload, app) {
-    if (!payload || typeof payload !== 'object') return;
+    if (!payload || typeof payload !== 'object') {
+      try {
+        window.__touchStoryBroadcastBasemap = null;
+      } catch (_) {}
+      return;
+    }
+    try {
+      window.__touchStoryBroadcastBasemap = null;
+      const raw =
+        payload.defaultBasemap != null && String(payload.defaultBasemap).trim() !== ''
+          ? String(payload.defaultBasemap).trim().toLowerCase()
+          : payload.payload &&
+              typeof payload.payload === 'object' &&
+              payload.payload.defaultBasemap != null &&
+              String(payload.payload.defaultBasemap).trim() !== ''
+            ? String(payload.payload.defaultBasemap).trim().toLowerCase()
+            : '';
+      if (raw !== '') {
+        window.__touchStoryBroadcastBasemap = { defaultBasemap: 'basemap' };
+      }
+    } catch (_) {}
     if (payload.basemapEnvelope && typeof payload.basemapEnvelope === 'object') {
       _applyBasemapEnvelope(payload.basemapEnvelope, app);
     }
@@ -158,6 +215,31 @@
         _applyBasemapEnvelope(bundle.basemapEnvelope, app);
       }
     } catch (_) {}
+  }
+
+  /**
+   * Applies `basemapEnvelope` from a disk story bundle. Pass `preloadedBundle` when the caller
+   * already fetched the bundle to avoid a second GET.
+   */
+  async function _applyStoryBundleBasemapFromDisk(storyId, app, preloadedBundle) {
+    const sid = String(storyId || '').trim();
+    if (!sid) return;
+    const appRef = app || _appRef || window.app || window._appInstance;
+    try {
+      let bundle = preloadedBundle;
+      if (bundle === undefined) {
+        bundle = await getBundle(sid);
+      }
+      if (bundle && bundle.basemapEnvelope && typeof bundle.basemapEnvelope === 'object') {
+        _applyBasemapEnvelope(bundle.basemapEnvelope, appRef);
+      }
+    } catch (_) {}
+  }
+
+  async function applyActiveStoryBasemapFromBundle(app) {
+    const sid = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
+    if (!sid) return;
+    await _applyBroadcastPayloadById(sid, app || _appRef || window.app || window._appInstance);
   }
 
   async function _fetchPreset(storyId) {
@@ -646,17 +728,19 @@
         const br = await window.touchBroadcastApi.getBroadcast(sid);
         if (br && br.ok && br.data) {
           const p = typeof br.data.payload === 'object' ? br.data.payload : {};
-          window.__touchStoryShowLiveToolbarMarkers = p.showLiveToolbarMarkers === true;
+          window.__touchStoryShowLiveToolbarMarkers = p.showLiveToolbarMarkers === false ? false : true;
         } else {
           const bundle = await getBundle(sid);
-          window.__touchStoryShowLiveToolbarMarkers = !!(bundle && bundle.showLiveToolbarMarkers === true);
+          const b = bundle && bundle.showLiveToolbarMarkers;
+          window.__touchStoryShowLiveToolbarMarkers = b === false ? false : true;
         }
       } else {
         const bundle = await getBundle(sid);
-        window.__touchStoryShowLiveToolbarMarkers = !!(bundle && bundle.showLiveToolbarMarkers === true);
+        const b = bundle && bundle.showLiveToolbarMarkers;
+        window.__touchStoryShowLiveToolbarMarkers = b === false ? false : true;
       }
     } catch (_) {
-      window.__touchStoryShowLiveToolbarMarkers = false;
+      window.__touchStoryShowLiveToolbarMarkers = true;
     }
     _storyLiveToolbarFlagLoadedSid = sid;
   }
@@ -2365,22 +2449,24 @@
         } else {
           window.__touchActiveBroadcastId = null;
           try {
-            await getBundle(id);
+            const bundle = await getBundle(id);
             window.__touchStoryVisibleSlots =
               typeof window.TOUCH_getEffectiveMaxScenesPerStory === 'function'
                 ? window.TOUCH_getEffectiveMaxScenesPerStory()
                 : 12;
             await _fileStoryApplyToolbarSlots(id);
+            await _applyStoryBundleBasemapFromDisk(id, appRef, bundle);
           } catch (_) {}
         }
       } else {
         try {
-          await getBundle(id);
+          const bundle = await getBundle(id);
           window.__touchStoryVisibleSlots =
             typeof window.TOUCH_getEffectiveMaxScenesPerStory === 'function'
               ? window.TOUCH_getEffectiveMaxScenesPerStory()
               : 12;
           await _fileStoryApplyToolbarSlots(id);
+          await _applyStoryBundleBasemapFromDisk(id, appRef, bundle);
         } catch (_) {}
       }
       const sm = window.storyManager;
@@ -2501,7 +2587,7 @@
             const cr = await window.touchBroadcastApi.createBroadcast({
               name: name,
               payload: {
-                showLiveToolbarMarkers: false,
+                showLiveToolbarMarkers: true,
                 basemapEnvelope: _captureBasemapEnvelope()
               }
             });
@@ -2536,6 +2622,7 @@
             sceneIds: [],
             homeSceneId: null,
             basemapEnvelope: _captureBasemapEnvelope(),
+            showLiveToolbarMarkers: true,
             home: null,
             slots: Array.from({ length: 12 }, () => null)
           };
@@ -2977,12 +3064,14 @@
                 window.__touchActiveStoryId = id;
                 window.__touchActiveBroadcastId = null;
                 try {
-                  await getBundle(id);
+                  const bundle = await getBundle(id);
                   window.__touchStoryVisibleSlots =
                     typeof window.TOUCH_getEffectiveMaxScenesPerStory === 'function'
                       ? window.TOUCH_getEffectiveMaxScenesPerStory()
                       : 12;
                   await _fileStoryApplyToolbarSlots(id);
+                  const appB = _appRef || window._appInstance || window.app;
+                  await _applyStoryBundleBasemapFromDisk(id, appB, bundle);
                 } catch (_) {}
                 const sm = window.storyManager;
                 if (sm) {
@@ -3207,16 +3296,18 @@
                 } else {
                   window.__touchActiveBroadcastId = null;
                   try {
-                    await getBundle(id);
+                    const bundle = await getBundle(id);
                     window.__touchStoryVisibleSlots = (typeof window.TOUCH_getEffectiveMaxScenesPerStory === 'function' ? window.TOUCH_getEffectiveMaxScenesPerStory() : 12);
                     await _fileStoryApplyToolbarSlots(id);
+                    await _applyStoryBundleBasemapFromDisk(id, _appRef || window.app || window._appInstance, bundle);
                   } catch (_) {}
                 }
               } else {
                 try {
-                  await getBundle(id);
+                  const bundle = await getBundle(id);
                   window.__touchStoryVisibleSlots = (typeof window.TOUCH_getEffectiveMaxScenesPerStory === 'function' ? window.TOUCH_getEffectiveMaxScenesPerStory() : 12);
                   await _fileStoryApplyToolbarSlots(id);
+                  await _applyStoryBundleBasemapFromDisk(id, _appRef || window.app || window._appInstance, bundle);
                 } catch (_) {}
               }
               const sm = window.storyManager;
@@ -3629,10 +3720,10 @@
       });
     }
 
-    if (_postgresStoryMode() && window.touchBroadcastApi) {
+    {
       const app = _appRef || window.app || window._appInstance;
-      const activeId = window.__touchActiveBroadcastId || window.__touchActiveStoryId;
-      if (activeId) {
+      const activeId = String(window.__touchActiveBroadcastId || window.__touchActiveStoryId || '').trim();
+      if (activeId && app) {
         _applyBroadcastPayloadById(activeId, app).catch(() => {});
       }
     }
@@ -3658,6 +3749,8 @@
     listBundles,
     getBundle,
     deleteBundle,
+    /** Applies active story/broadcast basemap envelope (file bundle or DB payload). */
+    applyActiveStoryBasemapFromBundle,
     resetMapAfterActiveSceneDeleted: _resetMapAfterActiveSceneDeleted,
     ensureStoryShowLiveToolbarLoaded,
     persistActiveStoryShowLiveToolbarMarkers,

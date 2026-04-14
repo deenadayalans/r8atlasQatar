@@ -15,25 +15,32 @@
     const style = document.createElement('style');
     style.id = 'touch-popup-style';
     style.textContent = '' +
-      '#touch-popup-root{position:fixed;inset:0;z-index:99999;pointer-events:none;}' +
-      '.touch-popup-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.35);opacity:0;transition:opacity .16s ease;pointer-events:auto;}' +
+      '#touch-popup-root{position:fixed;inset:0;z-index:99999;pointer-events:none;' +
+      '--touch-d-accent:#8a1538;--touch-d-accent-hover:#6f112d;--touch-d-accent-soft:rgba(138,21,56,.1);' +
+      '--touch-d-surface:#fcf9f5;--touch-d-text:#111827;--touch-d-muted:#5c534c;}' +
+      '.touch-popup-backdrop{position:absolute;inset:0;background:rgba(17,24,39,.42);opacity:0;transition:opacity .16s ease;pointer-events:auto;}' +
       '.touch-popup-backdrop--open{opacity:1;}' +
       '.touch-popup-modal{position:absolute;left:50%;top:18%;transform:translateX(-50%) scale(.98);min-width:320px;max-width:min(92vw,560px);' +
-      'background:#ffffff;border:1px solid #d8d8d8;box-shadow:0 16px 48px rgba(0,0,0,.28);color:#111111;opacity:0;transition:opacity .16s ease,transform .16s ease;' +
+      'background:var(--touch-d-surface);border:1px solid rgba(138,21,56,.22);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.22),0 0 0 1px rgba(255,255,255,.5) inset;' +
+      'color:var(--touch-d-text);opacity:0;transition:opacity .16s ease,transform .16s ease;overflow:hidden;' +
       'pointer-events:auto;font-family:"Montserrat","Segoe UI","Helvetica Neue",Arial,sans-serif;}' +
       '.touch-popup-modal--open{opacity:1;transform:translateX(-50%) scale(1);}' +
-      '.touch-popup-head{padding:12px 14px;border-bottom:1px solid #e5e5e5;font-weight:700;letter-spacing:.02em;color:#111111;}' +
-      '.touch-popup-body{padding:14px;line-height:1.45;white-space:pre-wrap;word-break:break-word;color:#111111;}' +
-      '.touch-popup-input{display:block;width:100%;margin:0 0 12px 0;padding:8px 10px;background:#ffffff;color:#111111;border:1px solid #c8c8c8;outline:none;}' +
-      '.touch-popup-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 14px;border-top:1px solid #e5e5e5;}' +
-      '.touch-popup-btn{min-width:82px;padding:8px 12px;border:1px solid #bcbcbc;background:#ffffff;color:#111111;cursor:pointer;}' +
-      '.touch-popup-btn:hover{background:#f5f5f5;}' +
-      '.touch-popup-btn--primary{border-color:#1b5fd1;background:#2f72e5;color:#ffffff;}' +
-      '.touch-popup-btn--primary:hover{background:#255fc0;}' +
+      '.touch-popup-head{padding:14px 16px;font-weight:700;letter-spacing:.03em;color:#fff;' +
+      'background:linear-gradient(135deg,var(--touch-d-accent) 0%,#6b0f1a 100%);border-bottom:1px solid rgba(0,0,0,.12);}' +
+      '.touch-popup-body{padding:16px;line-height:1.5;white-space:pre-wrap;word-break:break-word;color:var(--touch-d-text);background:var(--touch-d-surface);}' +
+      '.touch-popup-input{display:block;width:100%;margin:0 0 12px 0;padding:9px 11px;background:#fff;color:var(--touch-d-text);' +
+      'border:1px solid rgba(138,21,56,.28);border-radius:8px;outline:none;}' +
+      '.touch-popup-input:focus{border-color:var(--touch-d-accent);box-shadow:0 0 0 2px var(--touch-d-accent-soft);}' +
+      '.touch-popup-actions{display:flex;justify-content:flex-end;gap:10px;padding:14px 16px;border-top:1px solid rgba(138,21,56,.12);background:rgba(255,255,255,.55);}' +
+      '.touch-popup-btn{min-width:88px;padding:9px 14px;border-radius:999px;border:1px solid rgba(138,21,56,.35);background:#fff;color:var(--touch-d-accent);' +
+      'font-weight:700;font-size:.8125rem;letter-spacing:.03em;cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease;}' +
+      '.touch-popup-btn:hover{background:var(--touch-d-accent-soft);border-color:rgba(138,21,56,.5);}' +
+      '.touch-popup-btn--primary{border-color:var(--touch-d-accent);background:var(--touch-d-accent);color:#fff;}' +
+      '.touch-popup-btn--primary:hover{background:var(--touch-d-accent-hover);border-color:var(--touch-d-accent-hover);}' +
       '.touch-popup-head--closable{position:relative;padding-right:40px;}' +
       '.touch-popup-head-text{display:block;padding-right:8px;}' +
-      '.touch-popup-x{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:30px;height:30px;padding:0;border:none;background:transparent;color:#333;cursor:pointer;font-size:22px;line-height:1;border-radius:4px;}' +
-      '.touch-popup-x:hover{background:#f0f0f0;}' +
+      '.touch-popup-x{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:30px;height:30px;padding:0;border:none;background:transparent;color:rgba(255,255,255,.92);cursor:pointer;font-size:22px;line-height:1;border-radius:6px;}' +
+      '.touch-popup-x:hover{background:rgba(255,255,255,.14);}' +
       '.touch-popup-prompt-msg{margin-bottom:8px;}' +
       '.touch-popup-error{display:none;color:#b00020;font-size:13px;line-height:1.35;padding:0 14px 8px;}';
     document.head.appendChild(style);
@@ -111,9 +118,16 @@
     });
   }
 
-  function confirmPopup(message, title) {
+  function confirmPopup(message, title, opt) {
+    const o = opt && typeof opt === 'object' ? opt : {};
     return new Promise(function (resolve) {
-      const p = mountDialog({ kind: 'confirm', message: message, title: title || 'Confirm', okText: 'YES', cancelText: 'NO' });
+      const p = mountDialog({
+        kind: 'confirm',
+        message: message,
+        title: title || 'Confirm',
+        okText: o.okText || 'YES',
+        cancelText: o.cancelText || 'NO'
+      });
       const yes = function () { unmountDialog(p); resolve(true); };
       const no = function () { unmountDialog(p); resolve(false); };
       p.okBtn.addEventListener('click', yes, { once: true });

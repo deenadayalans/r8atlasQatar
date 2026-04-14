@@ -177,6 +177,268 @@ class MarkerSystem {
     }
   }
 
+  /**
+   * On-map size multiplier for markers placed from the Live Data / map toolbar (1 = 100%, 3 = 300%).
+   * Optional: `TOUCH_CONFIG.map.toolbarMarkerPlacementScale` (number, clamped 0.5–5).
+   */
+  static toolbarPlacementScale() {
+    try {
+      const m = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
+      const v = Number(m && m.toolbarMarkerPlacementScale);
+      if (Number.isFinite(v) && v > 0) return Math.min(5, Math.max(0.5, v));
+    } catch (_) {}
+    return 3;
+  }
+
+  /**
+   * Visual scale + visibility for Live Data markers at map zoom `z` (Leaflet zoom: lower = further out).
+   * @returns {{ scale: number, visible: boolean }}
+   */
+  static liveToolbarZoomVisuals(z) {
+    let enabled = true;
+    let zRef = 12;
+    let grow = 1.11;
+    let sMin = 0.14;
+    let sMax = 1.12;
+    let hideBelow = null;
+    try {
+      const m = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
+      if (m && m.liveToolbarMarkerZoomEnabled === false) return { scale: 1, visible: true };
+      if (m) {
+        const er = Number(m.liveToolbarMarkerZoomReference);
+        const eg = Number(m.liveToolbarMarkerZoomGrowFactor);
+        const emn = Number(m.liveToolbarMarkerZoomScaleMin);
+        const emx = Number(m.liveToolbarMarkerZoomScaleMax);
+        if (Number.isFinite(er)) zRef = er;
+        if (Number.isFinite(eg) && eg > 1) grow = eg;
+        if (Number.isFinite(emn) && emn > 0) sMin = emn;
+        if (Number.isFinite(emx) && emx > 0) sMax = Math.max(sMin, emx);
+        const hz = m.liveToolbarMarkerHideBelowZoom;
+        if (hz != null && Number.isFinite(Number(hz))) hideBelow = Number(hz);
+      }
+    } catch (_) {}
+    const zz = Number(z);
+    if (!Number.isFinite(zz)) return { scale: 1, visible: true };
+    if (hideBelow != null && zz < hideBelow) return { scale: 1, visible: false };
+    let scale = Math.pow(grow, zz - zRef);
+    scale = Math.min(sMax, Math.max(sMin, scale));
+    return { scale, visible: true };
+  }
+
+  /** Inner node for zoom transform (Leaflet owns translate on `.leaflet-marker-icon`). */
+  static _liveToolbarZoomContentEl(markerIconEl) {
+    if (!markerIconEl || !markerIconEl.querySelector) return null;
+    return (
+      markerIconEl.querySelector('.touch-map-marker-toolbar-svg') ||
+      markerIconEl.querySelector('.touch-map-marker-onmap-flag') ||
+      markerIconEl.querySelector('.generic-marker-icon')
+    );
+  }
+
+  static _liveToolbarZoomTransformOrigin(marker) {
+    try {
+      const icon = marker.options && marker.options.icon;
+      const o = icon && icon.options;
+      const sz = o && o.iconSize;
+      const an = o && o.iconAnchor;
+      if (sz && an && Array.isArray(sz) && Array.isArray(an)) {
+        const h = Number(sz[1]);
+        const ay = Number(an[1]);
+        if (Number.isFinite(h) && Number.isFinite(ay) && ay >= h - 1) return '50% 100%';
+      }
+    } catch (_) {}
+    return '50% 50%';
+  }
+
+  static _TOOLBAR_MARKER_ICON_COLOR_LS = 'touch_toolbar_marker_icon_color';
+
+  /** @param {*} c */
+  static _normalizeIconColor(c) {
+    if (c == null) return null;
+    const s = String(c).trim();
+    if (!s || /^original$/i.test(s)) return null;
+    if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(s)) {
+      return (
+        '#' +
+        s[1].toLowerCase() +
+        s[1].toLowerCase() +
+        s[2].toLowerCase() +
+        s[2].toLowerCase() +
+        s[3].toLowerCase() +
+        s[3].toLowerCase()
+      );
+    }
+    return null;
+  }
+
+  /** Saved tint for Live Data / toolbar SVG markers on the map (null = original asset colors). */
+  static toolbarIconFillColor() {
+    try {
+      const m = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
+      const cfg = m && m.toolbarMarkerIconColor != null ? MarkerSystem._normalizeIconColor(m.toolbarMarkerIconColor) : null;
+      if (cfg) return cfg;
+      const raw = localStorage.getItem(MarkerSystem._TOOLBAR_MARKER_ICON_COLOR_LS);
+      return MarkerSystem._normalizeIconColor(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * @param {{ iconColor?: *, fromSceneToolbarRestore?: boolean }} [opts]
+   * @returns {string|null}
+   */
+  static _resolveToolbarIconColorForPlace(opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    if (Object.prototype.hasOwnProperty.call(o, 'iconColor')) {
+      return MarkerSystem._normalizeIconColor(o.iconColor);
+    }
+    if (o.fromSceneToolbarRestore) return null;
+    return MarkerSystem.toolbarIconFillColor();
+  }
+
+  /**
+   * CSS `url('…')` safe to embed inside `style="..."` on HTML (double-quoted attr).
+   * Do not use JSON.stringify — its double quotes break the attribute and markers vanish on tint.
+   */
+  static _toolbarMaskUrlCssFragment(url) {
+    let s = String(url || '');
+    s = s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    s = s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    return `url('${s}')`;
+  }
+
+  /** @type {Map<string, string>|null} */
+  static _toolbarSvgSourceTextByUrl = null;
+
+  static _toolbarSvgSourceMap() {
+    if (!MarkerSystem._toolbarSvgSourceTextByUrl) MarkerSystem._toolbarSvgSourceTextByUrl = new Map();
+    return MarkerSystem._toolbarSvgSourceTextByUrl;
+  }
+
+  /** Canonical cache key for absolute SVG asset URLs. */
+  static _toolbarSvgCacheKey(url) {
+    try {
+      const u = new URL(String(url || '').trim());
+      u.hash = '';
+      return u.href;
+    } catch (_) {
+      return String(url || '').trim();
+    }
+  }
+
+  /**
+   * Toolbar art uses fill `#6B6560`; swap to the chosen tint for solid-colored on-map icons.
+   * @param {string} svgText
+   * @param {string} hexNorm `#rrggbb` lowercase
+   */
+  static _tintToolbarSvgMarkup(svgText, hexNorm) {
+    return String(svgText || '').replace(/#6b6560/gi, hexNorm);
+  }
+
+  /**
+   * `data:image/svg+xml,...` when markup for `url` is cached; otherwise null (caller uses mask fallback).
+   */
+  static _toolbarTintedSvgDataUrl(url, hexNorm) {
+    const key = MarkerSystem._toolbarSvgCacheKey(url);
+    const raw = MarkerSystem._toolbarSvgSourceMap().get(key);
+    if (!raw || !hexNorm) return null;
+    const tinted = MarkerSystem._tintToolbarSvgMarkup(raw, hexNorm);
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(tinted);
+  }
+
+  /** @type {Promise<void>|null} */
+  static _toolbarSvgPreloadPromise = null;
+
+  /**
+   * Prefetch `assets/icon_svgs` sources so tinted markers can use `<img data:…>` (solid fills).
+   * Safe to call multiple times; refreshes marker icons when finished.
+   */
+  static preloadToolbarMapSvgSources() {
+    if (MarkerSystem._toolbarSvgPreloadPromise) return MarkerSystem._toolbarSvgPreloadPromise;
+    MarkerSystem._toolbarSvgPreloadPromise = (async () => {
+      const svgTextByUrl = MarkerSystem._toolbarSvgSourceMap();
+      const urls = new Set();
+      try {
+        for (let i = 1; i <= 22; i++) {
+          const id = `map-svg-${String(i).padStart(2, '0')}`;
+          const u =
+            typeof window.TOUCH_resolveToolbarIconUrl === 'function' ? window.TOUCH_resolveToolbarIconUrl(id) : null;
+          if (u) urls.add(MarkerSystem._toolbarSvgCacheKey(u));
+        }
+      } catch (_) {}
+      try {
+        const files = MarkerSystem.TOOLBAR_MARKER_SVG_FILES || {};
+        for (const f of Object.values(files)) {
+          urls.add(MarkerSystem._toolbarSvgCacheKey(MarkerSystem.absRootAssetUrl(`assets/icon_svgs/${f}`)));
+        }
+      } catch (_) {}
+      try {
+        try {
+          if (typeof window.TOUCH_trafficPlanningMarkers === 'function') {
+            window.TOUCH_trafficPlanningMarkers().forEach((m) => {
+              const rel = m && m.svg ? String(m.svg) : '';
+              if (!rel) return;
+              urls.add(MarkerSystem._toolbarSvgCacheKey(MarkerSystem.absRootAssetUrl(rel)));
+            });
+          }
+        } catch (_) {}
+      } catch (_) {}
+      await Promise.all(
+        [...urls].map(async (key) => {
+          if (!key || svgTextByUrl.has(key)) return;
+          try {
+            const r = await fetch(key, { cache: 'force-cache' });
+            if (!r.ok) return;
+            const t = await r.text();
+            if (t && /<svg[\s>]/i.test(t)) svgTextByUrl.set(key, t);
+          } catch (_) {}
+        })
+      );
+      try {
+        const app = window._appInstance || window.app;
+        const ms = app && typeof app.getMarkerSystem === 'function' && app.getMarkerSystem();
+        if (ms && typeof ms.refreshLiveToolbarMarkerAppearance === 'function') ms.refreshLiveToolbarMarkerAppearance();
+      } catch (_) {}
+    })();
+    return MarkerSystem._toolbarSvgPreloadPromise;
+  }
+
+  /**
+   * Inner HTML for toolbar SVG: solid fill via CSS mask when `colorHex` is set, else `<img>`.
+   * @param {string} url
+   * @param {number} innerPx
+   * @param {string|null} colorHex
+   */
+  static _toolbarSvgInnerHtml(url, innerPx, colorHex) {
+    const color = MarkerSystem._normalizeIconColor(colorHex);
+    if (!color) {
+      const src = String(url || '').replace(/"/g, '&quot;');
+      return (
+        `<img src="${src}" alt="" width="${innerPx}" height="${innerPx}" draggable="false" ` +
+        `style="width:${innerPx}px;height:${innerPx}px;object-fit:contain;display:block;pointer-events:none;" />`
+      );
+    }
+    const dataUrl = MarkerSystem._toolbarTintedSvgDataUrl(url, color);
+    if (dataUrl) {
+      const src = dataUrl.replace(/"/g, '&quot;');
+      return (
+        `<img class="touch-marker-toolbar-svg-fill touch-marker-toolbar-svg-fill--data" src="${src}" alt="" ` +
+        `width="${innerPx}" height="${innerPx}" draggable="false" ` +
+        `style="width:${innerPx}px;height:${innerPx}px;object-fit:contain;display:block;pointer-events:none;" />`
+      );
+    }
+    const mask = MarkerSystem._toolbarMaskUrlCssFragment(url);
+    return (
+      `<div class="touch-marker-toolbar-svg-fill" style="width:${innerPx}px;height:${innerPx}px;background-color:${color};` +
+      `-webkit-mask-image:${mask};mask-image:${mask};-webkit-mask-source-type:alpha;mask-mode:alpha;` +
+      `-webkit-mask-size:contain;mask-size:contain;` +
+      `-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center;` +
+      `pointer-events:none;box-sizing:border-box;"></div>`
+    );
+  }
+
   /** Same filenames as toolbar icon map (marker types → SVG under assets/icon_svgs). */
   static TOOLBAR_MARKER_SVG_FILES = {
     pin: 'Button.svg',
@@ -202,6 +464,30 @@ class MarkerSystem {
     this.dragging = false; // Flag to track if any marker is being dragged
 
     this.setupMarkerEvents();
+
+    this._liveToolbarZoomRaf = null;
+    if (!this._liveToolbarZoomListenerBound) {
+      this._liveToolbarZoomListenerBound = true;
+      this._boundLiveToolbarZoomSync = () => {
+        if (this._liveToolbarZoomRaf != null) return;
+        this._liveToolbarZoomRaf = requestAnimationFrame(() => {
+          this._liveToolbarZoomRaf = null;
+          try {
+            this.syncLiveToolbarMarkersZoomVisuals();
+          } catch (_) {}
+        });
+      };
+      this.map.on('zoom zoomend', this._boundLiveToolbarZoomSync);
+    }
+    setTimeout(() => {
+      try {
+        this.syncLiveToolbarMarkersZoomVisuals();
+      } catch (_) {}
+    }, 0);
+
+    try {
+      MarkerSystem.preloadToolbarMapSvgSources().catch(() => {});
+    } catch (_) {}
   }
 
   setupMarkerEvents() {
@@ -216,15 +502,17 @@ class MarkerSystem {
     this._syncMapSvgToolbarActive(markerType);
   }
 
-  /** Only `#touch-toolbar-map-icons` — does not clear drawing-column `.tool-btn.active`. */
+  /** Placement + utility map-svg buttons (placement may reparent into modular left column). */
   _syncMapSvgToolbarActive(markerType) {
-    const host = document.getElementById('touch-toolbar-map-icons');
-    if (!host) return;
+    const placement = document.getElementById('touch-toolbar-map-icons-placement');
+    const utilities = document.getElementById('touch-toolbar-map-icons-utilities');
     const id = markerType && String(markerType);
-    host.querySelectorAll('.tool-btn.svg-btn').forEach((btn) => btn.classList.remove('active'));
+    [placement, utilities].filter(Boolean).forEach((root) => {
+      root.querySelectorAll('.tool-btn.svg-btn').forEach((btn) => btn.classList.remove('active'));
+    });
     if (id && id.startsWith('map-svg-')) {
       const button = document.getElementById(id);
-      if (button && host.contains(button)) button.classList.add('active');
+      if (button) button.classList.add('active');
     }
   }
 
@@ -248,7 +536,8 @@ class MarkerSystem {
     if (k === 'tool-navigate' || k === 'undo-last' || k === 'clear-all') return false;
     if (k === 'map-svg-01' || k === 'map-svg-22' || k === 'map-svg-11' || k === 'map-svg-12') return false; /* zoom / undo / clear strip */
     if (k.startsWith('map-svg-')) return true;
-    if (k.startsWith('marker-') || k.startsWith('anim-')) return true;
+    if (k.startsWith('tp-')) return true;
+    if (k.startsWith('tool-') || k.startsWith('marker-') || k.startsWith('anim-')) return true;
     if (window.TOOLBAR_CONFIG && window.TOOLBAR_CONFIG.markers) {
       const configuredMarkers = Object.keys(window.TOOLBAR_CONFIG.markers.items);
       if (configuredMarkers.includes(k)) return true;
@@ -280,43 +569,52 @@ class MarkerSystem {
    */
   placeMarker(type, latlng, opts) {
     const options = opts && typeof opts === 'object' ? opts : {};
+    const io = { iconColor: MarkerSystem._resolveToolbarIconColorForPlace(options) };
     let markerIcon;
-    
-    switch(type) {
+
+    switch (type) {
       case 'pin':
-        markerIcon = this.createPinIcon();
+        markerIcon = this.createPinIcon(io);
         break;
       case 'radar_green':
       case 'radar_red':
-        markerIcon = this.createRadarIcon(type);
+        markerIcon = this.createRadarIcon(type, io);
         break;
       case 'soldier':
-        markerIcon = this.createSoldierIcon();
+        markerIcon = this.createSoldierIcon(io);
         break;
       case 'explosion':
-        markerIcon = this.createExplosionIcon();
+        markerIcon = this.createExplosionIcon(io);
         break;
       case 'flag':
       case 'flag_iran':
       case 'flag_usa':
-        markerIcon = this.createFlagIcon(type);
+        markerIcon = this.createFlagIcon(type, io);
         break;
       default:
-        markerIcon = this.createGenericIcon(type);
+        if (String(type || '').startsWith('tp-')) {
+          markerIcon = this.createTrafficPlanningDivIcon(type, io);
+        } else {
+          markerIcon = this.createGenericIcon(type);
+        }
     }
 
-    const marker = L.marker(latlng, { 
+    const marker = L.marker(latlng, {
       icon: markerIcon,
-      draggable: true  // Enable dragging for all markers
+      draggable: true // Enable dragging for all markers
     }).addTo(this.map);
-    
+
     window.logger && window.logger.log('✅ Marker placed on map:', 'markers', type, marker);
     const sm = window.storyManager;
-    const toolbarInScenes = !!(sm && typeof sm.showLiveToolbarMarkersEffective === 'function'
-      && sm.showLiveToolbarMarkersEffective());
+    const toolbarInScenes = !!(
+      sm &&
+      typeof sm.showLiveToolbarMarkersEffective === 'function' &&
+      sm.showLiveToolbarMarkersEffective()
+    );
     // Always tag toolbar markers so clear / snapshot can tell them from telestration layers.
     // Persistence in JSON still follows showLiveToolbarMarkers (see story-manager buildStoryPayload).
     marker._touchLiveMarkerKind = type;
+    marker._touchLiveMarkerIconColor = io.iconColor;
     if (options.fromSceneToolbarRestore) marker._touchLiveMarkerFromSceneRestore = true;
 
     // Add drag event handlers
@@ -369,23 +667,30 @@ class MarkerSystem {
       appInst2._markSceneDirty(true);
     }
 
+    try {
+      this.syncLiveToolbarMarkersZoomVisuals();
+    } catch (_) {}
+
     return marker;
   }
 
   /**
    * Map marker using the same SVG URL as a main-toolbar button id (tool-*, anim-*, etc.).
    */
-  createDivIconFromToolbarButtonId(buttonId) {
+  createDivIconFromToolbarButtonId(buttonId, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
     const url =
       typeof window.TOUCH_resolveToolbarIconUrl === 'function' ? window.TOUCH_resolveToolbarIconUrl(buttonId) : null;
     if (!url) return null;
-    const box = 52;
-    const inner = 40;
+    const sc = MarkerSystem.toolbarPlacementScale();
+    const box = Math.max(16, Math.round(52 * sc));
+    const inner = Math.max(12, Math.round(40 * sc));
     const ax = Math.round(box / 2);
     const ay = Math.round(box / 2);
     const safeCls = String(buttonId).replace(/[^a-z0-9_-]/gi, '_');
+    const innerHtml = MarkerSystem._toolbarSvgInnerHtml(url, inner, o.iconColor);
     const html = `<div class="touch-gl-tilt-nudge touch-map-marker-toolbar-svg touch-marker-tb-icon" style="width:${box}px;height:${box}px;display:flex;align-items:center;justify-content:center;pointer-events:none;">
-      <img src="${url}" alt="" width="${inner}" height="${inner}" draggable="false" style="width:${inner}px;height:${inner}px;object-fit:contain;display:block;pointer-events:none;" />
+      ${innerHtml}
     </div>`;
     return L.divIcon({
       html,
@@ -397,7 +702,8 @@ class MarkerSystem {
 
   placeToolbarIconMarker(buttonId, latlng, opts) {
     const options = opts && typeof opts === 'object' ? opts : {};
-    const markerIcon = this.createDivIconFromToolbarButtonId(buttonId);
+    const iconColor = MarkerSystem._resolveToolbarIconColorForPlace(options);
+    const markerIcon = this.createDivIconFromToolbarButtonId(buttonId, { iconColor });
     if (!markerIcon) {
       window.logger && window.logger.warn('markers', 'No toolbar SVG for button id', buttonId);
       return null;
@@ -415,6 +721,7 @@ class MarkerSystem {
       sm.showLiveToolbarMarkersEffective()
     );
     marker._touchLiveMarkerKind = buttonId;
+    marker._touchLiveMarkerIconColor = iconColor;
     if (options.fromSceneToolbarRestore) marker._touchLiveMarkerFromSceneRestore = true;
 
     marker.on('dragstart', () => {
@@ -459,6 +766,9 @@ class MarkerSystem {
     ) {
       appInst2._markSceneDirty(true);
     }
+    try {
+      this.syncLiveToolbarMarkersZoomVisuals();
+    } catch (_) {}
     return marker;
   }
 
@@ -485,13 +795,114 @@ class MarkerSystem {
   }
 
   /**
+   * Rebuild icons for all live toolbar markers using the current tint in localStorage.
+   */
+  refreshLiveToolbarMarkerAppearance() {
+    if (!this.mapCore || typeof this.mapCore.getAllDrawings !== 'function') return;
+    const fill = MarkerSystem.toolbarIconFillColor();
+    const drawings = this.mapCore.getAllDrawings();
+    drawings.forEach((d) => {
+      if (!d || !d._touchLiveMarkerKind || typeof d.setIcon !== 'function') return;
+      if (!this.hasMarkerType(d._touchLiveMarkerKind)) return;
+      d._touchLiveMarkerIconColor = fill;
+      const icon = this.makeLiveToolbarDivIcon(String(d._touchLiveMarkerKind), fill);
+      if (icon) {
+        try {
+          d.setIcon(icon);
+        } catch (e) {
+          try {
+            window.logger && window.logger.warn('markers', 'setIcon failed', e);
+          } catch (_) {}
+        }
+      }
+    });
+    try {
+      this.syncLiveToolbarMarkersZoomVisuals();
+    } catch (_) {}
+  }
+
+  /**
+   * Shrink (or hide) Live Data markers when zoomed out — applies `transform` on inner content so Leaflet
+   * icon positioning is unchanged.
+   */
+  syncLiveToolbarMarkersZoomVisuals() {
+    if (!this.map || !this.mapCore || typeof this.mapCore.getAllDrawings !== 'function') return;
+    let enabled = true;
+    try {
+      const m = window.TOUCH_CONFIG && window.TOUCH_CONFIG.map;
+      if (m && m.liveToolbarMarkerZoomEnabled === false) enabled = false;
+    } catch (_) {}
+    const z = this.map.getZoom();
+    const vis = enabled ? MarkerSystem.liveToolbarZoomVisuals(z) : { scale: 1, visible: true };
+    const drawings = this.mapCore.getAllDrawings();
+    for (let i = 0; i < drawings.length; i++) {
+      const d = drawings[i];
+      if (!d || !d._touchLiveMarkerKind) continue;
+      const el = typeof d.getElement === 'function' ? d.getElement() : null;
+      if (!el) continue;
+      const inner = MarkerSystem._liveToolbarZoomContentEl(el);
+      if (!inner) continue;
+      if (!enabled) {
+        inner.style.removeProperty('transform');
+        inner.style.removeProperty('transform-origin');
+        inner.style.removeProperty('opacity');
+        inner.style.removeProperty('pointer-events');
+        continue;
+      }
+      inner.style.transformOrigin = MarkerSystem._liveToolbarZoomTransformOrigin(d);
+      inner.style.opacity = vis.visible ? '1' : '0';
+      if (!vis.visible) {
+        inner.style.removeProperty('transform');
+      } else if (Math.abs(vis.scale - 1) > 0.0005) {
+        inner.style.transform = `scale(${vis.scale.toFixed(4)})`;
+      } else {
+        inner.style.removeProperty('transform');
+      }
+    }
+  }
+
+  /**
+   * Leaflet DivIcon for a persisted toolbar marker kind (no map side effects).
+   * @param {string} kind
+   * @param {string|null} iconColor
+   */
+  makeLiveToolbarDivIcon(kind, iconColor) {
+    const k = String(kind || '').trim();
+    const io = { iconColor };
+    if (k.startsWith('tool-') || k.startsWith('anim-')) {
+      return this.createDivIconFromToolbarButtonId(k, io);
+    }
+    if (k.startsWith('map-svg-')) {
+      const useFlagArt =
+        (typeof window.TOUCH_isFlagPickerMapSvgTool === 'function' && window.TOUCH_isFlagPickerMapSvgTool(k)) ||
+        k === ((typeof window !== 'undefined' && window.TOUCH_FLAG_MAP_SVG_SLOT) || 'map-svg-20');
+      if (useFlagArt) {
+        const ft = (window.app && window.app.currentFlagType) || 'flag_iran';
+        return this.createFlagIcon(ft, io);
+      }
+      return this.createDivIconFromToolbarButtonId(k, io);
+    }
+    if (k === 'pin') return this.createPinIcon(io);
+    if (k === 'radar_green' || k === 'radar_red') return this.createRadarIcon(k, io);
+    if (k === 'soldier') return this.createSoldierIcon(io);
+    if (k === 'explosion') return this.createExplosionIcon(io);
+    if (k === 'flag' || k === 'flag_iran' || k === 'flag_usa') return this.createFlagIcon(k, io);
+    if (k.startsWith('tp-')) return this.createTrafficPlanningDivIcon(k, io);
+    return this.createGenericIcon(k);
+  }
+
+  /**
    * Add a marker layer to the map (same as placeMarker but no drag handlers / addDrawing).
    * Used by StoryManager so Build marker panel markers use the same map/pane as toolbar markers.
    * Markers are created draggable: true; ON AIR disables dragging via setAppliedMarkersDraggable.
    */
   addMarkerToMap(latlng, icon) {
     if (!this.map) return null;
-    return L.marker(latlng, { icon: icon, draggable: true }).addTo(this.map);
+    const mk = L.marker(latlng, { icon: icon, draggable: true }).addTo(this.map);
+    try {
+      this.syncLiveToolbarMarkersZoomVisuals();
+    } catch (_) {}
+    return mk;
   }
 
   // Backwards compatibility
@@ -502,9 +913,11 @@ class MarkerSystem {
   /**
    * Leaflet icon from `assets/icon_svgs` (same art as the toolbar).
    * @param {string} markerType e.g. pin, explosion, soldier
+   * @param {{ iconColor?: string|null }} [opts]
    * @returns {L.DivIcon|null}
    */
-  createToolbarSvgDivIcon(markerType) {
+  createToolbarSvgDivIcon(markerType, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
     const file = MarkerSystem.TOOLBAR_MARKER_SVG_FILES[markerType];
     if (!file || typeof window === 'undefined' || !window.location) return null;
     let src;
@@ -513,13 +926,15 @@ class MarkerSystem {
     } catch (_) {
       return null;
     }
-    const box = 52;
-    const inner = 40;
+    const sc = MarkerSystem.toolbarPlacementScale();
+    const box = Math.max(16, Math.round(52 * sc));
+    const inner = Math.max(12, Math.round(40 * sc));
     const centerAnchored = markerType === 'radar_green' || markerType === 'radar_red' || markerType === 'explosion';
     const ax = Math.round(box / 2);
     const ay = centerAnchored ? Math.round(box / 2) : box;
+    const innerHtml = MarkerSystem._toolbarSvgInnerHtml(src, inner, o.iconColor);
     const html = `<div class="touch-gl-tilt-nudge touch-map-marker-toolbar-svg" style="width:${box}px;height:${box}px;display:flex;align-items:center;justify-content:center;pointer-events:none;">
-      <img src="${src}" alt="" width="${inner}" height="${inner}" draggable="false" style="width:${inner}px;height:${inner}px;object-fit:contain;display:block;pointer-events:none;" />
+      ${innerHtml}
     </div>`;
     return L.divIcon({
       html,
@@ -530,11 +945,11 @@ class MarkerSystem {
   }
 
   // ===== INDIVIDUAL MARKER METHODS =====
-  createPinIcon() {
-    return this.createToolbarSvgDivIcon('pin') || this.createGenericIcon('pin');
+  createPinIcon(opts) {
+    return this.createToolbarSvgDivIcon('pin', opts) || this.createGenericIcon('pin');
   }
 
-  createFlagIcon(flagType = 'flag') {
+  createFlagIcon(flagType, opts) {
     const ft = flagType === 'flag' ? 'flag_iran' : flagType;
     const rel = MarkerSystem.ONMAP_FLAG_IMAGE[ft];
     if (rel && typeof window !== 'undefined' && window.location) {
@@ -543,7 +958,8 @@ class MarkerSystem {
         const layout = MarkerSystem.getFlagSpriteLayout();
         const { cols, rows, fps, mapCellStep, animateWave } = layout;
         const { left, top, cropW, cropH } = MarkerSystem.getFlagSpriteCrop();
-        const cellStep = mapCellStep;
+        const sc = MarkerSystem.toolbarPlacementScale();
+        const cellStep = Math.max(8, Math.round(mapCellStep * sc));
         const viewW = Math.max(8, Math.round(cellStep * cropW));
         const viewH = Math.max(8, Math.round(cellStep * cropH));
         const ax = Math.round(viewW / 2);
@@ -591,20 +1007,54 @@ class MarkerSystem {
         } catch (_) {}
       }
     }
-    return this.createToolbarSvgDivIcon(flagType) || this.createGenericIcon(flagType);
+    return this.createToolbarSvgDivIcon(ft, opts) || this.createGenericIcon(ft);
   }
 
-  createSoldierIcon() {
-    return this.createToolbarSvgDivIcon('soldier') || this.createGenericIcon('soldier');
+  createSoldierIcon(opts) {
+    return this.createToolbarSvgDivIcon('soldier', opts) || this.createGenericIcon('soldier');
   }
 
-  createRadarIcon(radarType = 'radar') {
+  createRadarIcon(radarType, opts) {
     const t = radarType === 'radar_red' || radarType === 'radar_green' ? radarType : 'radar_green';
-    return this.createToolbarSvgDivIcon(t) || this.createGenericIcon(t);
+    return this.createToolbarSvgDivIcon(t, opts) || this.createGenericIcon(t);
   }
 
-  createExplosionIcon() {
-    return this.createToolbarSvgDivIcon('explosion') || this.createGenericIcon('explosion');
+  createExplosionIcon(opts) {
+    return this.createToolbarSvgDivIcon('explosion', opts) || this.createGenericIcon('explosion');
+  }
+
+  /**
+   * Traffic / city-planning markers (`tp-*`): monochrome SVG from assets/traffic-planning (tinted like toolbar SVGs).
+   * @param {string} tpId e.g. tp-signal
+   * @param {{ iconColor?: string|null }} [opts]
+   */
+  createTrafficPlanningDivIcon(tpId, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const def = typeof window.TOUCH_trafficPlanningMarkerDef === 'function' ? window.TOUCH_trafficPlanningMarkerDef(tpId) : null;
+    const rel = (def && def.svg) ? def.svg : `assets/traffic-planning/${String(tpId || '').trim()}.svg`;
+    let url = '';
+    try {
+      url = MarkerSystem.absRootAssetUrl(rel);
+    } catch (_) {
+      url = '/' + String(rel).replace(/^\/+/, '');
+    }
+    const io = { iconColor: MarkerSystem._resolveToolbarIconColorForPlace(o) };
+    const sc = MarkerSystem.toolbarPlacementScale();
+    const box = Math.max(14, Math.round(44 * sc));
+    const inner = Math.max(10, Math.round(28 * sc));
+    const ax = Math.round(box / 2);
+    const ay = box;
+    const innerHtml = url ? MarkerSystem._toolbarSvgInnerHtml(url, inner, io.iconColor) : '';
+    const html = `<div class="touch-gl-tilt-nudge touch-map-marker-toolbar-svg touch-tp-map-wrap" style="width:${box}px;height:${box}px;display:flex;align-items:center;justify-content:center;pointer-events:none;">
+      ${innerHtml}
+    </div>`;
+    const safeClass = String(tpId).replace(/[^a-z0-9_-]/gi, '_');
+    return L.divIcon({
+      html,
+      iconSize: [box, box],
+      iconAnchor: [ax, ay],
+      className: `touch-marker-tp touch-marker-${safeClass}`
+    });
   }
 
   createGenericIcon(type) {
@@ -614,13 +1064,16 @@ class MarkerSystem {
     if (window.TOOLBAR_CONFIG && window.TOOLBAR_CONFIG.markers && window.TOOLBAR_CONFIG.markers.items[type]) {
       emoji = window.TOOLBAR_CONFIG.markers.items[type].emoji;
     }
-    
+    const sc = MarkerSystem.toolbarPlacementScale();
+    const box = Math.max(24, Math.round(48 * sc));
+    const fs = Math.max(18, Math.round(36 * sc));
+    const ax = Math.round(box / 2);
     return L.divIcon({
-      html: `<div class="touch-gl-tilt-nudge"><div class="generic-marker-icon">
-               <div class="marker-body">${emoji}</div>
-             </div></div>`,
-      iconSize: [48, 48],
-      iconAnchor: [24, 48],
+      html:
+        `<div class="touch-gl-tilt-nudge"><div class="generic-marker-icon" style="width:${box}px;height:${box}px;">` +
+        `<div class="marker-body" style="font-size:${fs}px">${emoji}</div></div></div>`,
+      iconSize: [box, box],
+      iconAnchor: [ax, box],
       className: ''
     });
   }

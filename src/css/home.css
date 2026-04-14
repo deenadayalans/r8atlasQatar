@@ -51,7 +51,7 @@ button {
 .atlas-home__top {
   background: var(--home-surface);
   border-bottom: 1px solid var(--home-border);
-  padding: 14px 28px;
+  padding: 16px 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -68,9 +68,10 @@ button {
 }
 
 .atlas-home__brand-moi {
-  height: 40px;
+  /* MOI mark is wide with clear space in the SVG — needs more height than R8 wordmark to read at parity */
+  height: 72px;
   width: auto;
-  max-width: min(220px, 46vw);
+  max-width: min(380px, 58vw);
   object-fit: contain;
   display: block;
   flex-shrink: 0;
@@ -80,8 +81,8 @@ button {
   flex-shrink: 0;
   width: 1px;
   align-self: stretch;
-  min-height: 36px;
-  max-height: 44px;
+  min-height: 56px;
+  max-height: 76px;
   margin: 0 22px;
   background: linear-gradient(
     to bottom,
@@ -128,8 +129,8 @@ button {
   }
 
   .atlas-home__brand-moi {
-    height: 34px;
-    max-width: min(200px, 52vw);
+    height: 56px;
+    max-width: min(320px, 64vw);
   }
 
   .atlas-home__brand-r8 {
@@ -286,7 +287,7 @@ button {
 .atlas-home__main {
   flex: 1;
   padding: 24px 28px 32px;
-  max-width: 1400px;
+  max-width: min(1680px, 100%);
   margin: 0 auto;
   width: 100%;
 }
@@ -505,10 +506,246 @@ button {
   align-items: center;
 }
 
-.atlas-home__basemap-stack {
-  padding: 0 26px 8px;
+.atlas-home__basemap-body {
+  display: flex;
   flex: 1;
   min-height: 0;
+  gap: 22px;
+  align-items: flex-start;
+  padding: 0 26px 12px;
+  width: 100%;
+}
+
+.atlas-home__basemap-stack {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  min-height: 0;
+}
+
+.atlas-home__basemap-preview-aside {
+  width: min(440px, 42vw);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 120px);
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--home-border);
+  background: #fff;
+  box-shadow: var(--home-shadow);
+}
+
+.atlas-home__basemap-preview-aside-head {
+  flex-shrink: 0;
+}
+
+.atlas-home__basemap-preview-aside-title {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--home-text);
+}
+
+.atlas-home__basemap-preview-aside-caption {
+  margin: 6px 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--home-muted);
+  line-height: 1.35;
+}
+
+.atlas-home__basemap-inline-preview-map {
+  flex: 1;
+  min-height: 280px;
+  height: min(480px, calc(100vh - 260px));
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--home-border);
+  background: #e8eaed;
+}
+
+.atlas-home__basemap-inline-preview-msg {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--home-muted);
+  line-height: 1.4;
+}
+
+.atlas-home__basemap-inline-preview-msg--err {
+  color: #b91c1c;
+}
+
+@media (max-width: 1024px) {
+  .atlas-home__basemap-body {
+    flex-direction: column;
+  }
+
+  .atlas-home__basemap-preview-aside {
+    width: 100%;
+    max-height: none;
+    position: static;
+  }
+
+  .atlas-home__basemap-inline-preview-map {
+    height: min(400px, 52vh);
+  }
+}
+
+/* Basemap settings — engine + presets (mirrors map workspace Scene → BASEMAP) */
+.atlas-home-basemap-engine-panel {
+  margin-bottom: 18px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--home-border);
+  background: #fff;
+  box-shadow: var(--home-shadow);
+}
+
+.atlas-home-basemap-engine-panel__title {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--home-text);
+}
+
+.atlas-home-basemap-engine-panel__hint {
+  margin: 0 0 14px;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--home-muted);
+  max-width: 920px;
+}
+
+.atlas-home-basemap-engine-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 22px;
+  margin-bottom: 12px;
+}
+
+.atlas-home-basemap-engine-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--home-text);
+}
+
+.atlas-home-basemap-engine-radio input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--home-accent);
+}
+
+.atlas-home-basemap-engine-leaflet-note {
+  margin: 0 0 12px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--home-muted);
+}
+
+.atlas-home-basemap-engine-label {
+  display: block;
+  margin: 10px 0 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--home-muted);
+}
+
+.atlas-home-basemap-engine-select {
+  width: 100%;
+  max-width: 520px;
+  padding: 10px 12px;
+  border: 1px solid var(--home-border);
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-family: inherit;
+  background: #fff;
+}
+
+.atlas-home-basemap-engine-select:focus {
+  outline: none;
+  border-color: var(--home-accent);
+  box-shadow: 0 0 0 3px rgba(107, 15, 26, 0.12);
+}
+
+.atlas-home-mapbox-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  max-width: 640px;
+}
+
+.atlas-home-mapbox-preset-select {
+  flex: 1;
+  min-width: 180px;
+  max-width: none;
+}
+
+.atlas-home-mapbox-preset-save {
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--home-accent);
+  background: var(--home-accent);
+  color: #fff;
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.atlas-home-mapbox-preset-save:hover {
+  background: var(--home-accent-hover);
+  border-color: var(--home-accent-hover);
+}
+
+.atlas-home-basemap-engine-status {
+  margin: 8px 0 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--home-muted);
+}
+
+.atlas-home-esri-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 6px;
+}
+
+.atlas-home-esri-slot-btn {
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--home-border);
+  background: #f3f4f6;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--home-text);
+}
+
+.atlas-home-esri-slot-btn:hover {
+  border-color: rgba(107, 15, 26, 0.35);
+}
+
+.atlas-home-esri-slot-btn--active {
+  background: rgba(107, 15, 26, 0.12);
+  border-color: rgba(107, 15, 26, 0.45);
+  color: var(--home-accent);
 }
 
 .atlas-home__basemap-lede--cards {
@@ -1140,12 +1377,6 @@ a.atlas-home__btn-present--ready {
 
 .atlas-home__btn-present--ready:hover {
   filter: brightness(1.05);
-}
-
-.atlas-home__btn-present--disabled {
-  background: #e5e7eb;
-  color: #9ca3af;
-  cursor: not-allowed;
 }
 
 .atlas-home__card-actions {

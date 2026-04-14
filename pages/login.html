@@ -49,7 +49,7 @@
     }
     .account-title-row { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; }
     .account-title-row h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 0.02em; }
-    .account-brand-moi { display: block; height: 40px; width: auto; max-width: 200px; flex-shrink: 0; object-fit: contain; }
+    .account-brand-moi { display: block; height: 72px; width: auto; max-width: 380px; flex-shrink: 0; object-fit: contain; }
     h1 { margin: 0 0 8px; font-size: 24px; font-weight: 800; letter-spacing: 0.02em; }
     h2 { margin: 0 0 10px; font-size: 19px; font-weight: 700; }
     p { margin: 0 0 10px; font-size: 13px; color: #333; }
@@ -140,6 +140,7 @@
       display: none !important;
     }
   </style>
+  <script src="/src/js/touch-localstorage-file-bridge.js"></script>
   <script src="/src/js/config.js"></script>
 </head>
 <body>
@@ -155,7 +156,7 @@
   <div class="overlay">
   <div class="wrap">
     <div class="account-title-row">
-      <img src="/logos/moi-primary.svg" alt="Ministry of Interior" class="account-brand-moi" width="141" height="41" />
+      <img src="/logos/moi-primary.svg" alt="Ministry of Interior" class="account-brand-moi" width="248" height="72" />
       <h1>Sign in</h1>
     </div>
     <div id="nav-signed-out" class="nav">

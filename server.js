@@ -39,6 +39,7 @@ const https = require('https');
 const fs    = require('fs');
 const path  = require('path');
 const url   = require('url');
+const { computeStoryCardThumbnailUrl } = require('./lib/story-card-thumbnail');
 
 const port = parseInt(process.env.PORT, 10) || 5502;
 
@@ -57,6 +58,16 @@ function sendBasemapTemplatesApiDisabled(res) {
   res.end(JSON.stringify({
     error: 'Basemap templates require a relational database. Set DATABASE_URL (PostgreSQL) or ORACLE_* (Oracle 23ai) and deploy a server build that includes this API.',
     code: 'basemap_templates_db_disabled'
+  }));
+}
+
+function sendHomeBasemapStylesRequiresDatabase(res) {
+  addSecurityHeaders(res);
+  res.writeHead(503, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({
+    error:
+      'Per-user basemap API requires PostgreSQL/Oracle and sign-in. For file-based stories without a DB, use GET/PUT /api/project/basemap-styles (JSON files under assets/basemap-styles/).',
+    code: 'home_basemap_styles_db_required'
   }));
 }
 
@@ -830,21 +841,138 @@ function handleTileStatus(req, res) {
 
 // ── Mapbox token endpoint ─────────────────────────────────────────────────────
 // Returns the Mapbox token from .env so it is never hardcoded in client JS.
-function handleMapboxToken(req, res) {
-  addSecurityHeaders(res);
+function normalizeMapboxTokenFromEnv(raw) {
+  let t = String(raw == null ? '' : raw).trim();
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    t = t.slice(1, -1).trim();
+  }
+  return t;
+}
+
+function getMapboxTokenForServer() {
   const envCandidates = ['MAPBOX_TOKEN', 'MAPBOX_ACCESS_TOKEN', 'MBX_TOKEN'];
-  let token = '';
-  let source = '';
   for (const key of envCandidates) {
     const val = process.env[key];
     if (typeof val === 'string' && val.trim()) {
-      token = val.trim();
-      source = key;
-      break;
+      return { token: normalizeMapboxTokenFromEnv(val), source: key };
     }
   }
+  return { token: '', source: '' };
+}
+
+function handleMapboxToken(req, res) {
+  addSecurityHeaders(res);
+  const { token, source } = getMapboxTokenForServer();
   res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify({ token, source }));
+}
+
+/**
+ * GET /api/mapbox-story-card-static?lat=&lng=&z=&style=mapbox%3A%2F%2Fstyles%2F…
+ * Proxies Mapbox Static Images so story list thumbnails match mapbox:// styles (token stays server-side).
+ */
+function handleMapboxStoryCardStatic(req, res) {
+  addSecurityHeaders(res);
+  if (req.method !== 'GET') {
+    res.writeHead(405, { 'Content-Type': 'text/plain' });
+    return res.end('Method not allowed');
+  }
+  const { token } = getMapboxTokenForServer();
+  if (!token) {
+    res.writeHead(503, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+    return res.end('No Mapbox token configured');
+  }
+  const q = url.parse(req.url, true).query || {};
+  const lat = Number(q.lat);
+  const lng = Number(q.lng);
+  const zRaw = Number(q.z);
+  const styleRaw = q.style;
+  const style = String(Array.isArray(styleRaw) ? styleRaw[0] : styleRaw != null ? styleRaw : '').trim();
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -85 || lat > 85 || lng < -180 || lng > 180) {
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    return res.end('Invalid lat/lng');
+  }
+  let z = Number.isFinite(zRaw) ? zRaw : 9;
+  z = Math.max(0, Math.min(20, z));
+  if (!/^mapbox:\/\/styles\/[^/]+\/[^/?#]+$/i.test(style)) {
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    return res.end('Invalid style');
+  }
+  const m = style.match(/^mapbox:\/\/styles\/([^/]+)\/([^/?#]+)$/i);
+  if (!m) {
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    return res.end('Invalid style path');
+  }
+  const owner = m[1];
+  const styleId = m[2];
+  const w = 480;
+  const h = 300;
+  const staticUrl =
+    'https://api.mapbox.com/styles/v1/' +
+    encodeURIComponent(owner) +
+    '/' +
+    encodeURIComponent(styleId) +
+    '/static/' +
+    lng +
+    ',' +
+    lat +
+    ',' +
+    z +
+    '/' +
+    w +
+    'x' +
+    h +
+    '@2x?access_token=' +
+    encodeURIComponent(token);
+
+  https
+    .get(
+      staticUrl,
+      { headers: { 'User-Agent': 'r8atlasQatar/story-card-thumbnail' } },
+      mapRes => {
+        const code = mapRes.statusCode || 500;
+        const ct = mapRes.headers['content-type'] || 'application/octet-stream';
+        if (code !== 200) {
+          const chunks = [];
+          mapRes.on('data', c => {
+            chunks.push(c);
+          });
+          mapRes.on('end', () => {
+            try {
+              let txt = Buffer.concat(chunks)
+                .toString('utf8')
+                .slice(0, 600);
+              txt = txt.replace(/pk\.[a-zA-Z0-9_.-]+/gi, 'pk.[…]');
+              txt = txt.replace(/sk\.[a-zA-Z0-9_.-]+/gi, 'sk.[…]');
+              console.warn('[mapbox-story-card-static] Mapbox HTTP ' + code + ': ' + txt);
+            } catch (eLog) {
+              console.warn('[mapbox-story-card-static] Mapbox HTTP ' + code);
+            }
+            res.writeHead(code === 401 || code === 403 ? 502 : code, {
+              'Content-Type': 'text/plain',
+              'Cache-Control': 'no-store'
+            });
+            res.end('Upstream map failed');
+          });
+          mapRes.on('error', () => {
+            try {
+              res.writeHead(502, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+              res.end('Upstream map failed');
+            } catch (_) {}
+          });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': /^image\//i.test(ct) ? ct : 'image/png',
+          'Cache-Control': 'public, max-age=300'
+        });
+        mapRes.pipe(res);
+      }
+    )
+    .on('error', e => {
+      res.writeHead(502, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+      res.end(e.message || 'fetch failed');
+    });
 }
 
 
@@ -1592,22 +1720,6 @@ function handleHomePost(req, res) {
 // ── Story bundles (named groups: basemap + scene order + P1–P12 quick slots) ─────────────────
 // Files live under STORY_BUNDLES_DIR (assets/stories/). See migrateStoryBundlesLayoutIfNeeded().
 
-/** Slippy-map tile for one raster preview (matches /tiles/sat proxy). */
-function _storyCardThumbnailUrlFromLatLngZoom(lat, lng, zoom) {
-  const z = Number.isFinite(zoom)
-    ? Math.max(2, Math.min(14, Math.round(zoom)))
-    : 10;
-  const latClamped = Math.max(-85, Math.min(85, lat));
-  const lngClamped = Math.max(-180, Math.min(180, lng));
-  const latRad = (latClamped * Math.PI) / 180;
-  const n = Math.pow(2, z);
-  const x = Math.floor(((lngClamped + 180) / 360) * n);
-  const y = Math.floor(
-    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n
-  );
-  return '/tiles/sat/' + z + '/' + x + '/' + y + '.png';
-}
-
 /**
  * Which scene’s saved map view drives the Story Build card thumbnail:
  * 1) bundle.thumbnailSceneId (explicit), else 2) P1 quick slot, else 3) first sceneIds entry, else first file on disk.
@@ -1640,7 +1752,7 @@ function pickSceneIdForStoryThumbnail(sid, storyObj) {
   try {
     const dir = path.join(SCENES_DIR, sid);
     if (fs.existsSync(dir)) {
-      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort((a, b) => a.localeCompare(b));
       if (files.length) return String(files[0]).replace(/\.json$/i, '');
     }
   } catch (_) {}
@@ -1648,34 +1760,22 @@ function pickSceneIdForStoryThumbnail(sid, storyObj) {
 }
 
 /**
- * Preview image for Story Build cards: chosen scene’s payload.view (sat tile), else Qatar default when a scene exists.
+ * Preview image for Story Build cards: chosen scene’s camera + basemap-appropriate raster tile.
  */
 function readStoryCardThumbnailUrl(storyId, storyObj) {
   const sid = safePresetId(storyId);
   if (!sid || !storyObj || typeof storyObj !== 'object') return null;
   const firstSceneId = pickSceneIdForStoryThumbnail(sid, storyObj);
-  let lat;
-  let lng;
-  let zoom;
+  let sceneRow = null;
   if (firstSceneId) {
     try {
       const fp = path.join(SCENES_DIR, sid, firstSceneId + '.json');
-      const row = JSON.parse(fs.readFileSync(fp, 'utf8'));
-      const p = row && row.payload && typeof row.payload === 'object' ? row.payload : {};
-      const v = p.view || (row.view && typeof row.view === 'object' ? row.view : {});
-      lat = Number(v.lat);
-      lng = Number(v.lng);
-      zoom = Number(v.zoom);
-    } catch (_) {}
+      sceneRow = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    } catch (_) {
+      sceneRow = { payload: {} };
+    }
   }
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    if (!firstSceneId) return null;
-    lat = 25.3;
-    lng = 51.02;
-    zoom = 9.25;
-  }
-  if (!Number.isFinite(zoom)) zoom = 9.25;
-  return _storyCardThumbnailUrlFromLatLngZoom(lat, lng, zoom);
+  return computeStoryCardThumbnailUrl(storyObj, sceneRow);
 }
 
 function ensureFileStoryHomeScene(storyId) {
@@ -2966,6 +3066,32 @@ const server = http.createServer((req, res) => {
   ) {
     return touchDb.handleUserMaxScenesPost(req, res);
   }
+  if (decodedPathname === '/api/project/basemap-styles' && req.method === 'GET') {
+    if (touchDb && touchDb.isEnabled()) {
+      return require('./lib/touch-project-basemap-styles-db').handleGet(req, res);
+    }
+    return require('./lib/touch-project-basemap-styles').handleGet(req, res);
+  }
+  if (decodedPathname === '/api/project/basemap-styles' && req.method === 'PUT') {
+    if (touchDb && touchDb.isEnabled()) {
+      return require('./lib/touch-project-basemap-styles-db').handlePut(req, res);
+    }
+    return require('./lib/touch-project-basemap-styles').handlePut(req, res);
+  }
+  if (decodedPathname === '/api/project/touch-app-state' && req.method === 'GET') {
+    return require('./lib/touch-project-app-state').handleGet(req, res);
+  }
+  if (decodedPathname === '/api/project/touch-app-state' && req.method === 'PUT') {
+    return require('./lib/touch-project-app-state').handlePut(req, res);
+  }
+  if (decodedPathname === '/api/user/home-basemap-styles' && req.method === 'GET') {
+    if (useDbStories) return touchDb.handleUserHomeBasemapStylesGet(req, res);
+    return sendHomeBasemapStylesRequiresDatabase(res);
+  }
+  if (decodedPathname === '/api/user/home-basemap-styles' && req.method === 'PUT') {
+    if (useDbStories) return touchDb.handleUserHomeBasemapStylesPut(req, res);
+    return sendHomeBasemapStylesRequiresDatabase(res);
+  }
   // Basemap templates: always match these paths so missing DB returns JSON 503 instead of static 404.
   if (decodedPathname === '/api/user/basemap-templates' && req.method === 'GET') {
     if (!useDbStories) return sendBasemapTemplatesApiDisabled(res);
@@ -3065,6 +3191,10 @@ const server = http.createServer((req, res) => {
 
   if (parsedUrl.pathname === '/api/mapbox-token') {
     return handleMapboxToken(req, res);
+  }
+
+  if (parsedUrl.pathname === '/api/mapbox-story-card-static') {
+    return handleMapboxStoryCardStatic(req, res);
   }
 
   if (parsedUrl.pathname === '/api/gdelt') {

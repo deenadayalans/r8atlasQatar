@@ -1,0 +1,7 @@
+{
+  "name": "Mapbox Streets",
+  "uri": "mapbox://styles/mapbox/streets-v12",
+  "basemapProvider": "mapbox",
+  "hidden": false,
+  "updatedAt": 0
+}

@@ -208,6 +208,17 @@ html.scene-panel-open:-webkit-full-screen #map {
 #map .leaflet-gl-layer .mapboxgl-marker.touch-mapbox-basemap-marker-wrap .city-label.city-capital .city-name {
   transform: none !important;
 }
+#map .leaflet-gl-layer .mapboxgl-marker.touch-mapbox-basemap-marker-wrap .city-label.touch-fill-city-dot-layout:not(.city-capital) .touch-city-fill-dot-inner {
+  left: -12px !important;
+  top: -12px !important;
+  transform: none !important;
+}
+#map .leaflet-gl-layer .mapboxgl-marker.touch-mapbox-basemap-marker-wrap .city-label.touch-fill-city-dot-layout:not(.city-capital) {
+  align-items: center !important;
+}
+#map .leaflet-gl-layer .mapboxgl-marker.touch-mapbox-basemap-marker-wrap .city-label.touch-fill-city-dot-layout:not(.city-capital) .city-name {
+  transform: none !important;
+}
 
 /* Leaflet fallback basemap labels: tilt is applied to inner wrapper (see map-core _divIconWithBasemapTiltClass). */
 #map .leaflet-countryLabels-pane .leaflet-marker-icon .touch-basemap-label-tilt-root,
@@ -273,17 +284,104 @@ html.scene-panel-open:-webkit-full-screen #map {
 
 /* ===== LEAFLET CUSTOMIZATIONS ===== */
 /* Hide default Leaflet controls — app uses custom toolbar (zoom, etc.).
-   Exception: Mapbox vector tilt UI (.touch-vector-tilt-control) is a Leaflet control and must stay visible. */
+   Exception: merged bottom-left dock (tilt +/− zoom) — `.touch-map-corner-dock` from MapCore. */
 .leaflet-control-container {
   display: none !important;
 }
-.leaflet-control-container:has(.touch-vector-tilt-control) {
+.leaflet-control-container:has(.touch-map-corner-dock) {
   display: block !important;
 }
-/* Terrain tilt (▲▼N): above map panes; lifted so it clears fixed LAYERS panel (collapsed ~52px + bottom offset) */
-.leaflet-bottom.leaflet-left .touch-vector-tilt-control {
+/* Merged dock: one Leaflet control; lifted above LAYERS strip */
+#map .leaflet-bottom.leaflet-left {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-end;
+  margin-bottom: calc(78px + max(0px, env(safe-area-inset-bottom, 0px))) !important;
+  margin-left: max(10px, env(safe-area-inset-left, 0px)) !important;
   z-index: 2100;
-  margin-bottom: 78px;
+}
+#map .leaflet-bottom.leaflet-left .touch-map-corner-dock.leaflet-control {
+  float: none;
+  clear: none;
+  margin: 0 !important;
+}
+#map .touch-map-corner-dock {
+  --touch-corner-dock-track: 44px;
+  --touch-corner-dock-border: 1px solid rgba(17, 17, 17, 0.14);
+  width: var(--touch-corner-dock-track);
+  min-width: var(--touch-corner-dock-track);
+  max-width: var(--touch-corner-dock-track);
+  background: #fff;
+  border-radius: 10px;
+  border: var(--touch-corner-dock-border);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+#map .touch-map-corner-dock .touch-map-corner-dock__inner {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  gap: 0;
+  box-sizing: border-box;
+}
+#map .touch-map-corner-dock .leaflet-bar {
+  float: none;
+  clear: none;
+  margin: 0 !important;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  box-shadow: none !important;
+  background: #fff;
+  border: none !important;
+  border-radius: 0 !important;
+}
+#map .touch-map-corner-dock .touch-map-corner-zoom {
+  border: none !important;
+  box-shadow: none !important;
+}
+/* One column: same cell width/height and identical dividers (tilt + zoom); override Leaflet .leaflet-bar a */
+#map .touch-map-corner-dock a {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: var(--touch-corner-dock-track) !important;
+  line-height: var(--touch-corner-dock-track) !important;
+  box-sizing: border-box !important;
+  display: block !important;
+  text-align: center;
+  color: #1a1a1a !important;
+  background: #fff !important;
+  border: none !important;
+  border-radius: 0 !important;
+  border-bottom: var(--touch-corner-dock-border) !important;
+}
+/* Only the final zoom button sits at the bottom of the dock; keep dividers between tilt rows and between tilt and zoom. */
+#map .touch-map-corner-dock .touch-map-corner-zoom a:last-child {
+  border-bottom: none !important;
+}
+#map .touch-map-corner-dock .touch-map-corner-zoom a {
+  font-size: 18px;
+  font-weight: 600;
+}
+#map .touch-map-corner-dock .touch-map-corner-zoom a:hover {
+  background: #f2f2f2 !important;
+  color: #000 !important;
+}
+#map .touch-map-corner-dock .touch-map-corner-zoom a.leaflet-disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+#map .touch-map-corner-dock .touch-vector-tilt-control a {
+  font-size: 15px;
+  font-weight: 700;
+}
+#map .touch-map-corner-dock .touch-vector-tilt-control a:hover {
+  background: #f2f2f2 !important;
+  color: #000 !important;
 }
 
 /* MapCore: optional hide for HTML/Leaflet labels while Mapbox pitch is high (map.hideLabelsWhenTilted).
@@ -845,6 +943,11 @@ html.scene-panel-open.touch-toolbar-layout-modular:not(.touch-layout-scene-edit)
 html.scene-panel-open.touch-toolbar-layout-modular:not(.touch-layout-scene-edit):fullscreen #broadcast-toolbar,
 html.scene-panel-open.touch-toolbar-layout-modular:not(.touch-layout-scene-edit):-webkit-full-screen #broadcast-toolbar {
   right: calc(var(--scene-panel-width) + 16px) !important;
+}
+
+/* Scene panel stacks at 10000; keep modular marker column + map-svg zoom above it so edit mode taps match presentation. */
+html.scene-panel-open.touch-toolbar-layout-modular #broadcast-toolbar {
+  z-index: 10020;
 }
 
 /* Broadcast mode badge (ON AIR / OFFLINE) */
@@ -1501,6 +1604,29 @@ html.touch-toolbar-layout-modular body:has(#presentation-exit-bar:not([hidden]))
 }
 .touch-fill-city-highlight-wrapper .city-label.touch-fill-city-highlight-label.city-capital {
   transform: none;
+}
+
+/* FILLS non-capital city with optional marker dot: same anchor layout as capital, without capital-only name styles */
+.touch-fill-city-highlight-wrapper .city-label.touch-fill-city-dot-layout:not(.city-capital) {
+  left: 0;
+  top: 0;
+  transform: none;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.touch-fill-city-highlight-wrapper .city-label.touch-fill-city-dot-layout:not(.city-capital) .city-name {
+  margin-left: 22px;
+  transform: translateY(-50%);
+}
+.touch-fill-city-highlight-wrapper .city-label.touch-fill-city-dot-layout:not(.city-capital) .touch-city-fill-dot-inner {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 /* ── Country name labels ───────────────────────────────────────── */
@@ -4830,6 +4956,104 @@ html.scene-panel-open .scene-panel--dragging .scene-panel-header {
   gap:           8px;
   margin-bottom: 0;
 }
+.scene-basemap-engine-block {
+  width:         100%;
+  margin:        10px 0 8px;
+  padding:       10px 12px;
+  border-radius: 10px;
+  border:        1px solid #e2e8f0;
+  background:    #f8fafc;
+  box-sizing:    border-box;
+}
+.scene-basemap-engine-label {
+  display:       block;
+  font-size:     11px;
+  font-weight:   700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color:         #64748b;
+  margin-bottom: 8px;
+}
+.scene-basemap-engine-radios {
+  display:       flex;
+  flex-wrap:     wrap;
+  gap:           14px 20px;
+  align-items:   center;
+}
+.scene-basemap-engine-opt {
+  display:       inline-flex;
+  align-items:   center;
+  gap:           6px;
+  font-size:     14px;
+  font-weight:   600;
+  color:         #1e293b;
+  cursor:        pointer;
+}
+.scene-basemap-engine-opt input {
+  width:         16px;
+  height:        16px;
+  accent-color:  #0f172a;
+}
+.scene-engine-styles-wrap {
+  width:         100%;
+  margin:        0 0 10px;
+  display:       flex;
+  flex-direction: column;
+  gap:           6px;
+}
+.scene-engine-styles-wrap[hidden] {
+  display:       none !important;
+}
+.scene-engine-styles-label {
+  font-size:     13px;
+  font-weight:   600;
+  color:         #334155;
+}
+.scene-engine-styles-select {
+  width:         100%;
+  max-width:     100%;
+  padding:       10px 12px;
+  font-size:     13px;
+  border:        1px solid #e2e8f0;
+  border-radius: 8px;
+  background:    #fff;
+  color:         #1e293b;
+}
+.scene-engine-styles-status {
+  margin:        0;
+  font-size:     12px;
+  color:         #64748b;
+}
+.scene-engine-styles-hint {
+  margin:        0;
+  font-size:     12px;
+  line-height:   1.35;
+}
+
+.scene-saved-basemaps-wrap {
+  width:         100%;
+  margin:        0 0 10px;
+  display:       flex;
+  flex-direction: column;
+  gap:           6px;
+}
+
+.scene-saved-basemaps__row {
+  display:       flex;
+  flex-wrap:     wrap;
+  gap:           8px;
+  align-items:   center;
+}
+
+.scene-saved-basemap-select {
+  flex:          1;
+  min-width:     0;
+}
+
+.scene-saved-basemap-status--err {
+  color:         #f87171;
+}
+
 .scene-grayscale-inline {
   display:       inline-flex;
   align-items:   center;
@@ -10134,9 +10358,9 @@ body.scene-edit-toolbar-lock #broadcast-toolbar .tool-btn[disabled] {
 }
 .touch-brand-moi-img {
   display: block;
-  height: 40px;
+  height: 72px;
   width: auto;
-  max-width: 200px;
+  max-width: 380px;
   flex-shrink: 0;
   object-fit: contain;
 }

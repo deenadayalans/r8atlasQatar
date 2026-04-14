@@ -1,7 +1,7 @@
 /**
  * IconIntegration — toolbar button images.
  * - Map grid: `map-svg-01`…`22` (11×2) from all `icon_svgs` files; ids match files in order (01=Button.svg, 22=Button_margin 11.svg).
- *   In modular HTML: 01/22 = zoom (row 10); 12/11 = undo/clear (row 11). `window.TOUCH_FLAG_MAP_SVG_SLOT` = flag picker + on-map flags (row/col per index.html).
+ *   In modular HTML: 01/22 = zoom; 12/11 = undo/clear. `TOUCH_FLAG_MAP_SVG_SLOT` (default map-svg-20) is unused if that toolbar button is absent; `TOUCH_isFlagPickerMapSvgTool` returns false then.
  * - On-screen drawing-tool glyphs: classic telestration art from `assets/toolbar_icons/3_telestrators` (+ controls for navigate/undo/clear).
  * Uses <img src> so paths work with the service worker and encoded filenames.
  */
@@ -84,7 +84,7 @@ const TOUCH_LEGACY_ICON_IDS_BY_SLOT = [
     'clear-all'
 ];
 
-/** Public: 22 map placement buttons in `#touch-toolbar-map-icons` (all icon_svgs files). */
+/** Public: 22 map toolbar slots from icon_svgs; modular: placement in `#touch-vehicles-personnel-mount`, utilities in `#touch-toolbar-map-icons`. */
 window.TOUCH_MAP_SVG_TOOLBAR_IDS = TOUCH_TOOLBAR_SVG_FILES.slice(0, 22).map((_, i) => `map-svg-${String(i + 1).padStart(2, '0')}`);
 
 /** Map grid cell that opens the flag strip + places on-map flag markers (row 5 col 2 in current `index.html` grid order). */
@@ -157,6 +157,7 @@ window.TOUCH_resolveToolbarIconUrl = function TOUCH_resolveToolbarIconUrl(button
 window.TOUCH_isFlagPickerMapSvgTool = function TOUCH_isFlagPickerMapSvgTool(buttonId) {
     const b = String(buttonId || '').trim();
     const slot = typeof window !== 'undefined' && window.TOUCH_FLAG_MAP_SVG_SLOT ? String(window.TOUCH_FLAG_MAP_SVG_SLOT) : 'map-svg-20';
+    if (typeof document === 'undefined' || !document.getElementById(slot)) return false;
     return b === slot;
 };
 

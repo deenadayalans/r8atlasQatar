@@ -851,7 +851,9 @@ class SimpleMediaOverlay {
     window.logger && window.logger.log('🔒 Disabling non-essential buttons for media mode', 'media');
     
     // Disable map icon slots (18× icon_svgs grid)
-    document.querySelectorAll('#touch-toolbar-map-icons .tool-btn, .tool-btn[id^="map-svg-"]').forEach(btn => {
+    document.querySelectorAll(
+      '#touch-toolbar-map-icons-placement .tool-btn, #touch-toolbar-map-icons-utilities .tool-btn, .tool-btn[id^="map-svg-"]'
+    ).forEach(btn => {
       btn.style.opacity = '0.3';
       btn.style.pointerEvents = 'none';
       btn.classList.add('media-dimmed');

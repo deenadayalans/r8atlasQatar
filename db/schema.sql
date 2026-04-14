@@ -31,6 +31,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_setup_done BOOLEAN NOT NULL DEFA
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_enc TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_required_for_login BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS home_basemap_selected_id TEXT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email));
 
@@ -150,6 +151,42 @@ CREATE INDEX IF NOT EXISTS idx_user_basemap_templates_user_updated ON user_basem
 -- Existing deployments: add visibility column (default true keeps prior “everyone sees all” behavior until users turn sharing off).
 ALTER TABLE user_basemap_templates ADD COLUMN IF NOT EXISTS is_shared BOOLEAN NOT NULL DEFAULT true;
 
+-- Home → Basemap named styles (one row per style; account-scoped). Legacy JSON on users.home_basemap_styles is migrated on first GET.
+CREATE TABLE IF NOT EXISTS user_home_basemap_styles (
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  hidden BOOLEAN NOT NULL DEFAULT false,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_home_basemap_styles_user_updated ON user_home_basemap_styles(user_id, updated_at DESC);
+
+-- Legacy blob (optional); new installs omit — migration reads then rows take over.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS home_basemap_styles JSONB;
+
 -- Microsoft Entra ID (SSO): password users keep auth_provider = 'password'; SSO users use 'entra' + entra_oid.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'password';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS entra_oid TEXT UNIQUE;
+
+-- Project-wide basemap catalog (same role as assets/basemap-styles/ when using file mode).
+CREATE TABLE IF NOT EXISTS project_basemap_catalog (
+  id INT PRIMARY KEY CHECK (id = 1),
+  version INT NOT NULL DEFAULT 1,
+  selected_id TEXT,
+  order_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS project_basemap_style (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  basemap_provider TEXT,
+  hidden BOOLEAN NOT NULL DEFAULT false,
+  sort_order INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_basemap_style_order ON project_basemap_style (sort_order, id);

@@ -10,6 +10,7 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="icon" type="image/x-icon" href="favicon.ico">
     <link rel="apple-touch-icon" href="favicon.svg">
+    <script src="src/js/touch-localstorage-file-bridge.js"></script>
     
     <!-- Local Leaflet Dependencies (prevents tracking prevention issues) -->
     <link rel="stylesheet" href="src/libs/leaflet/leaflet.css" />
@@ -530,7 +531,7 @@
                 <td class="toolbar-modular-context-cell" id="toolbar-modular-context" aria-hidden="true">
                     <div class="toolbar-modular-context-inner">
                         <button type="button" class="toolbar-modular-draw-back toolbar-modular-draw-back--main" id="toolbar-modular-draw-back" aria-label="Close drawing tools, show Live Data" title="Close drawing tools, show Live Data">
-                            <svg class="toolbar-modular-draw-back__icon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                            <svg class="toolbar-modular-draw-back__icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
                         </button>
                         <aside class="toolbar-modular-palette" id="toolbar-modular-palette" aria-label="Drawing colours">
                             <div class="toolbar-modular-palette-grid">
@@ -563,6 +564,24 @@
                             </div>
                         </div>
                         <div id="touch-marker-pickers-host-modular" class="touch-marker-pickers-host-modular" aria-hidden="true"></div>
+                        <button type="button" class="toolbar-modular-draw-back toolbar-modular-draw-back--traffic" id="toolbar-modular-traffic-back" aria-label="Close traffic tools" title="Close traffic tools" style="display:none">
+                            <svg class="toolbar-modular-draw-back__icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                        </button>
+                        <div id="touch-traffic-planning-host-modular" class="touch-traffic-planning-host-modular" aria-hidden="true" style="display:none">
+                            <div class="toolbar-panel toolbar-panel--traffic-tools" aria-label="Traffic and city planning">
+                                <div class="toolbar-panel__label toolbar-panel__label--traffic">Traffic &amp; planning</div>
+                                <div id="touch-traffic-planning-grid" class="touch-traffic-planning-mount" role="presentation"></div>
+                            </div>
+                        </div>
+                        <button type="button" class="toolbar-modular-draw-back toolbar-modular-draw-back--vehicles" id="toolbar-modular-vehicles-back" aria-label="Close vehicles and personnel markers" title="Close vehicles and personnel markers" style="display:none">
+                            <svg class="toolbar-modular-draw-back__icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                        </button>
+                        <div id="touch-vehicles-personnel-host-modular" class="touch-vehicles-personnel-host-modular" aria-hidden="true" style="display:none">
+                            <div class="toolbar-panel toolbar-panel--vehicles-personnel" aria-label="Vehicles and personnel map markers">
+                                <div class="toolbar-panel__label toolbar-panel__label--vehicles-personnel">Vehicles &amp; personnel</div>
+                                <div id="touch-vehicles-personnel-mount" class="touch-vehicles-personnel-mount" role="presentation"></div>
+                            </div>
+                        </div>
                     </div>
                 </td>
                 <!-- Locations column: tools + zoom + scene strip + location slots (modular reference: one markers-side stack) -->
@@ -585,13 +604,26 @@
                             <svg class="toolbar-modular-tab__pencil" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                           </span>
                         </button>
+                        <button type="button" class="toolbar-modular-tab toolbar-modular-tab--muted toolbar-modular-tab--traffic" id="touch-toolbar-traffic-btn" role="tab" aria-selected="false" title="Traffic &amp; city planning markers" aria-label="Traffic — city planning markers">
+                          <span class="toolbar-modular-tab__inner toolbar-modular-tab__inner--traffic">Traffic</span>
+                        </button>
+                        <button type="button" class="toolbar-modular-tab toolbar-modular-tab--muted toolbar-modular-tab--vehicles" id="touch-toolbar-vehicles-personnel-btn" role="tab" aria-selected="false" title="Vehicles and personnel map markers" aria-label="Vehicles and personnel map markers">
+                          <span class="toolbar-modular-tab__inner toolbar-modular-tab__inner--vehicles">Vehicles &amp; personnel</span>
+                        </button>
+                    </div>
+                    <div class="toolbar-modular-toolbar-marker-colors" id="toolbar-modular-toolbar-marker-colors" aria-label="Toolbar marker colors">
+                        <div class="toolbar-modular-toolbar-marker-colors__head">Marker color</div>
+                        <div class="toolbar-modular-toolbar-marker-colors__row">
+                            <input type="color" id="toolbar-marker-icon-color" value="#6b6560" title="Fill color for Live Data icons on the map" aria-label="Toolbar marker fill color" />
+                            <button type="button" class="toolbar-modular-toolbar-marker-colors__reset" id="toolbar-marker-icon-color-reset" title="Original SVG colors (no tint)">Original</button>
+                        </div>
                     </div>
                     <div class="toolbar-modular-sections">
-                    <!-- 11×2: flag cell = row5 col2 → map-svg-20 (window.TOUCH_FLAG_MAP_SVG_SLOT). Row10 zoom 01/22; row11 undo 12 + trash 11. -->
+                    <!-- 8×2 placement (modular: DOM lives in left extension only; center card shows zoom/utility 2×2) + utilities. Rows 4–5: 08+13 then 09+10 (pin + target same row). -->
                     <div id="touch-telestration-host-middle" class="touch-telestration-host-middle">
                     <div class="toolbar-section toolbar-section--toolbar-icons" id="telestration-section">
                         <div id="touch-toolbar-map-icons" class="toolbar-panel toolbar-panel--map-icons" aria-label="Map icons">
-                            <div class="tool-grid tool-grid--map-icons-11x2 touch-toolbar-tool-grid">
+                            <div id="touch-toolbar-map-icons-placement" class="tool-grid tool-grid--map-icons-8x2 touch-toolbar-tool-grid" role="group" aria-label="Map placement icons">
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-02" data-map-svg="02" aria-label="Map icon 2"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-03" data-map-svg="03" aria-label="Map icon 3"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-04" data-map-svg="04" aria-label="Map icon 4"><div class="icon"></div></button>
@@ -599,17 +631,17 @@
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-06" data-map-svg="06" aria-label="Map icon 6"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-07" data-map-svg="07" aria-label="Map icon 7"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-08" data-map-svg="08" aria-label="Map icon 8"><div class="icon"></div></button>
+                                <button type="button" class="tool-btn svg-btn" id="map-svg-13" data-map-svg="13" aria-label="Map icon 13"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-09" data-map-svg="09" aria-label="Map icon 9"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-10" data-map-svg="10" aria-label="Map icon 10"><div class="icon"></div></button>
-                                <button type="button" class="tool-btn svg-btn" id="map-svg-20" data-map-svg="20" aria-label="Map icon 20"><div class="icon"></div></button>
-                                <button type="button" class="tool-btn svg-btn" id="map-svg-21" data-map-svg="21" aria-label="Map icon 21"><div class="icon"></div></button>
-                                <button type="button" class="tool-btn svg-btn" id="map-svg-13" data-map-svg="13" aria-label="Map icon 13"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-14" data-map-svg="14" aria-label="Map icon 14"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-15" data-map-svg="15" aria-label="Map icon 15"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-16" data-map-svg="16" aria-label="Map icon 16"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-17" data-map-svg="17" aria-label="Map icon 17"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-18" data-map-svg="18" aria-label="Map icon 18"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn" id="map-svg-19" data-map-svg="19" aria-label="Map icon 19"><div class="icon"></div></button>
+                            </div>
+                            <div id="touch-toolbar-map-icons-utilities" class="tool-grid tool-grid--map-icons-utilities touch-toolbar-tool-grid" role="group" aria-label="Map zoom and actions">
                                 <button type="button" class="tool-btn svg-btn tool-btn--map-zoom" id="map-svg-01" data-map-svg="01" data-touch-toolbar-zoom="in" aria-label="Zoom in"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn tool-btn--map-zoom" id="map-svg-22" data-map-svg="22" data-touch-toolbar-zoom="out" aria-label="Zoom out"><div class="icon"></div></button>
                                 <button type="button" class="tool-btn svg-btn tool-btn--map-utility" id="map-svg-12" data-map-svg="12" data-touch-toolbar-action="undo" aria-label="Undo"><div class="icon"></div></button>
@@ -755,6 +787,9 @@
             var appClassic = window.app || window._appInstance;
             if (appClassic && typeof appClassic._relocateTelestrationForModularToolbar === 'function') {
               appClassic._relocateTelestrationForModularToolbar();
+              if (typeof appClassic._relocateMapPlacementForModularToolbar === 'function') {
+                appClassic._relocateMapPlacementForModularToolbar();
+              }
             } else {
               var dockC = document.getElementById('touch-toolbar-drawing-tools');
               var mapC = document.getElementById('touch-toolbar-map-icons');
@@ -766,7 +801,7 @@
             return;
           }
 
-          /* Modular: map icons (icon_svgs) stay in the right column; left column open state comes from App.syncModularLeftPanelFromState. */
+          /* Modular: center markers card = tabs + marker colour + zoom/undo/clear; placement grid only in left « Vehicles & personnel » mount (App._relocateMapPlacementForModularToolbar). */
           if (sec.parentElement !== middle) middle.appendChild(sec);
           sec.style.display = '';
           var pal = document.getElementById('toolbar-modular-palette');
@@ -775,44 +810,49 @@
           if (appMod && typeof appMod._relocateTelestrationForModularToolbar === 'function') {
             appMod._relocateTelestrationForModularToolbar();
           }
+          if (appMod && typeof appMod._relocateMapPlacementForModularToolbar === 'function') {
+            appMod._relocateMapPlacementForModularToolbar();
+          } else {
+            var mountEarly = document.getElementById('touch-vehicles-personnel-mount');
+            var placeEarly = document.getElementById('touch-toolbar-map-icons-placement');
+            if (mountEarly && placeEarly && placeEarly.parentElement !== mountEarly) {
+              mountEarly.appendChild(placeEarly);
+            }
+          }
         } catch (e) {}
       };
 
-      /** Modular: scene quick-slots live in the right glass card; classic: under map column. */
+      /** Modular: P-slots stay under the map column; SCENES card shows #toolbar-active-story-scenes only. */
       window.TOUCH_syncModularScenesSlotDom = function TOUCH_syncModularScenesSlotDom() {
         try {
           var modular = document.documentElement.classList.contains('touch-toolbar-layout-modular');
           var slots = document.getElementById('location-slot-buttons');
           var classicHost = document.getElementById('touch-location-slots-host-classic');
-          var scenesInner = document.getElementById('toolbar-modular-scenes-inner');
           var scenesTd = document.getElementById('toolbar-modular-scenes');
-          if (!slots || !classicHost || !scenesInner || !scenesTd) return;
+          if (!slots || !classicHost || !scenesTd) return;
           if (!modular) {
             if (slots.parentElement !== classicHost) classicHost.appendChild(slots);
             scenesTd.setAttribute('aria-hidden', 'true');
+            classicHost.hidden = false;
             return;
           }
-          var presentHome = false;
+          var presentSession = false;
           try {
-            presentHome = document.body.classList.contains('touch-presentation-from-home');
+            presentSession =
+              document.body.classList.contains('touch-presentation-from-home') ||
+              (typeof sessionStorage !== 'undefined' &&
+                sessionStorage.getItem('touch_present_from_home') === '1');
           } catch (ePh) {}
           var sceneEdit = false;
           try {
             sceneEdit = document.documentElement.classList.contains('touch-layout-scene-edit');
           } catch (eSe) {}
-          /* Story workspace: scene list lives in #toolbar-active-story-scenes only — keep P-slots under the
-           * map column. If we check presentHome first, stale touch-presentation-from-home after refresh
-           * stacks preset buttons in the SCENES card *and* the story scene list → duplicate Scene rows. */
-          if (sceneEdit) {
-            if (slots.parentElement !== classicHost) classicHost.appendChild(slots);
-            scenesTd.setAttribute('aria-hidden', 'false');
-          } else if (presentHome) {
-            if (slots.parentElement !== scenesInner) scenesInner.appendChild(slots);
-            scenesTd.setAttribute('aria-hidden', 'false');
-          } else {
-            if (slots.parentElement !== classicHost) classicHost.appendChild(slots);
-            scenesTd.setAttribute('aria-hidden', 'true');
-          }
+          /* P-slots stay in the DOM under the markers column for scripts; hide them when the modular
+           * SCENES column shows the full scene list (same conditions as app._renderToolbarActiveStoryScenes). */
+          var showModularScenesStrip = !!(sceneEdit || presentSession);
+          if (slots.parentElement !== classicHost) classicHost.appendChild(slots);
+          scenesTd.setAttribute('aria-hidden', showModularScenesStrip ? 'false' : 'true');
+          classicHost.hidden = showModularScenesStrip;
         } catch (eSc) {}
       };
 
@@ -962,7 +1002,7 @@
               </label>
               <div id="scene-basemap-template-include-label" class="scene-basemap-template-modal__include-label">Include when applying</div>
               <div class="scene-basemap-template-modal__checks">
-                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-type" checked /> <span id="scene-basemap-tpl-inc-type-lbl">Basemap type (Custom / Satellite / …)</span></label>
+                <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-type" checked /> <span id="scene-basemap-tpl-inc-type-lbl">Basemap style (catalog URL + provider)</span></label>
                 <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-appearance" checked /> <span id="scene-basemap-tpl-inc-appearance-lbl">Greyscale &amp; map brightness</span></label>
                 <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-extended" checked /> <span id="scene-basemap-tpl-inc-extended-lbl">Labels, borders, regions, ruler color, geo offsets</span></label>
                 <label class="scene-basemap-template-modal__check"><input type="checkbox" id="scene-basemap-tpl-inc-marker-graphics" checked /> <span id="scene-basemap-tpl-inc-marker-graphics-lbl">Label pill opacity &amp; targets</span></label>
@@ -987,10 +1027,18 @@
           </div>
           <div class="scene-map-style-row" id="scene-map-style-row">
             <div class="scene-basemap-row" id="scene-basemap-row">
-              <button type="button" class="scene-base-btn scene-base-btn--active" data-base="basemap">CUSTOM</button>
-              <button type="button" class="scene-base-btn" data-base="satellite">SATELLITE</button>
-              <button type="button" class="scene-base-btn" data-base="dark">DARK</button>
-              <button type="button" class="scene-base-btn" data-base="light">LIGHT</button>
+              <button type="button" class="scene-base-btn scene-base-btn--active" data-base="basemap">BASEMAP</button>
+            </div>
+            <div id="scene-saved-basemaps-wrap" class="scene-saved-basemaps-wrap">
+              <label for="scene-saved-basemap-select" class="scene-engine-styles-label" id="scene-saved-basemap-label">Saved basemap designs</label>
+              <div class="scene-saved-basemaps__row">
+                <select id="scene-saved-basemap-select" class="scene-engine-styles-select scene-saved-basemap-select" aria-labelledby="scene-saved-basemap-label"></select>
+                <button type="button" id="scene-saved-basemap-apply" class="scene-basemap-template-btn scene-basemap-template-btn--primary">Apply</button>
+              </div>
+              <p id="scene-saved-basemap-status" class="scene-engine-styles-status scene-tab-hint" role="status" aria-live="polite"></p>
+              <p class="scene-tab-hint scene-engine-styles-hint">
+                Lists styles you add under <strong>Home → Basemap settings</strong> (shown, not hidden). Pick <strong>Custom</strong> / <strong>Satellite</strong> / <strong>Dark</strong> / <strong>Light</strong> above, choose a design, then <strong>Apply</strong> to load it for that slot. Mapbox vs Esri is chosen on Home (reloads once when changed).
+              </p>
             </div>
             <label id="scene-mapbox-globe-wrap" class="scene-grayscale-inline ch-check-row ch-news-row scene-mapbox-globe-wrap" hidden>
               <input type="checkbox" id="scene-mapbox-globe-cb" />
@@ -1346,6 +1394,7 @@
       (function() {
         var v = Date.now();
         var scripts = [
+          'src/js/esri-basemap-catalog.js',
           // StoryManager and scene workflow modules (must stay before app.js)
           'src/js/modules/broadcast-api.js',
           'src/js/modules/ui-popups.js',
@@ -1363,6 +1412,7 @@
           'src/js/modules/toolbar.js',
           'src/js/modules/telestration.js',
           'src/js/modules/markers.js',
+          'src/js/modules/traffic-planning-toolbar.js',
           'src/js/modules/locations.js',
           'src/js/modules/optimized-smoothing.js',
           'src/js/modules/tool-manager.js',
